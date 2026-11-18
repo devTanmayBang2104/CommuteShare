@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "743717963525",
+    "project_id": "commuteshare-f5297",
+    "storage_bucket": "commuteshare-f5297.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:743717963525:android:eb814c012d31e9a5bad96c",
+        "android_client_info": {
+          "package_name": "com.vjti.commuteshare.commute_share"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBqebWLFmez9WAew2CMJlT3Bgnbvx2liMk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
