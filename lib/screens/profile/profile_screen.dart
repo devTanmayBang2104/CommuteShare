@@ -190,23 +190,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        title: Text(isCustomer ? 'Passenger Profile' : 'Driver Dashboard Profile', style: const TextStyle(fontWeight: FontWeight.w800)),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.edit_note_rounded, size: 24),
-            tooltip: 'Edit Profile',
-            onPressed: () => _showEditProfileDialog(context),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            // USER PROFILE CARD
-            Container(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
+            child: Column(
+              children: [
+                // Header Row
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      isCustomer ? 'Passenger Profile' : 'Driver Dashboard Profile',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _showEditProfileDialog(context),
+                      icon: const Icon(Icons.edit_note_rounded, size: 20),
+                      label: const Text('Edit Details', style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                // USER PROFILE CARD
+                Container(
               padding: const EdgeInsets.all(22),
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -497,8 +511,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ],
         ),
       ),
-    );
-  }
+    ),
+  ),
+);
+}
 
   Widget _buildMetricCard({
     required IconData icon,

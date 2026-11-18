@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 import '../utils/platform_storage.dart';
 import '../providers/auth_provider.dart';
+import '../providers/ride_provider.dart';
+import '../providers/booking_provider.dart';
 import 'passenger/search_rides_screen.dart';
 import 'driver/post_ride_screen.dart';
 import 'trips/my_trips_screen.dart';
@@ -19,99 +21,364 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _currentIndex = 0;
 
+  static const List<Widget> _screens = [
+    SearchRidesScreen(),
+    PostRideScreen(),
+    MyTripsScreen(),
+    ProfileScreen(),
+  ];
+
   @override
   void initState() {
     super.initState();
     if (kIsWeb) {
       final savedTab = int.tryParse(PlatformStorage.getItem('cs_tab_index') ?? '0') ?? 0;
-      _currentIndex = savedTab;
+      if (savedTab >= 0 && savedTab < _screens.length) {
+        _currentIndex = savedTab;
+      }
+    }
+  }
+
+  void _onTabSelected(int index) {
+    setState(() => _currentIndex = index);
+    if (kIsWeb) {
+      PlatformStorage.setItem('cs_tab_index', index.toString());
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
-    final isCustomer = auth.currentUser.userRole == 'passenger';
-
-    // Different screens for Customer vs Driver
-    final List<Widget> screens = isCustomer
-        ? const [
-            SearchRidesScreen(),
-            MyTripsScreen(),
-            ProfileScreen(),
-          ]
-        : const [
-            MyTripsScreen(),
-            PostRideScreen(),
-            SearchRidesScreen(),
-            ProfileScreen(),
-          ];
-
-    // Ensure index doesn't exceed screen count on role toggle
-    if (_currentIndex >= screens.length) {
-      _currentIndex = 0;
-    }
+    final user = auth.currentUser;
+    final isDriver = user.userRole == 'driver';
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isDesktop = screenWidth >= 820;
 
     return Scaffold(
+      backgroundColor: AppTheme.background,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(68),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border(bottom: BorderSide(color: AppTheme.border, width: 1)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.02),
+                blurRadius: 10,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: SafeArea(
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: isDesktop ? 32 : 16,
+                vertical: 8,
+              ),
+              child: Row(
+                children: [
+                  // App Brand Logo
+                  InkWell(
+                    onTap: () => _onTabSelected(0),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            gradient: AppTheme.primaryGradient,
+                            borderRadius: BorderRadius.circular(10),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppTheme.primary.withValues(alpha: 0.3),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.directions_car_rounded,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'CommuteShare',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: -0.4,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                            Row(
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: const BoxDecoration(
+                                    color: AppTheme.success,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Text(
+                                  'Live Network',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppTheme.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Desktop Horizontal Navigation Links
+                  if (isDesktop) ...[
+                    const SizedBox(width: 40),
+                    _buildDesktopNavLink(0, 'Find Rides', Icons.search_rounded),
+                    const SizedBox(width: 8),
+                    _buildDesktopNavLink(1, 'Offer a Ride', Icons.add_circle_outline_rounded),
+                    const SizedBox(width: 8),
+                    _buildDesktopNavLink(2, 'My Trips', Icons.confirmation_num_outlined),
+                    const SizedBox(width: 8),
+                    _buildDesktopNavLink(3, 'Profile', Icons.person_outline_rounded),
+                  ],
+
+                  const Spacer(),
+
+                  // Quick 1-Tap Role Switcher Pill
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildRolePillItem(
+                          label: 'Passenger',
+                          icon: Icons.person_rounded,
+                          isSelected: !isDriver,
+                          onTap: () {
+                            if (isDriver) {
+                              auth.switchRole('passenger');
+                              context.read<RideProvider>().loadRides();
+                              context.read<BookingProvider>().loadUserBookings(user.uid);
+                            }
+                          },
+                        ),
+                        _buildRolePillItem(
+                          label: 'Driver',
+                          icon: Icons.drive_eta_rounded,
+                          isSelected: isDriver,
+                          onTap: () {
+                            if (!isDriver) {
+                              auth.switchRole('driver');
+                              context.read<RideProvider>().loadRides();
+                              context.read<BookingProvider>().loadDriverBookings(user.uid);
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(width: 14),
+
+                  // User Avatar & Greeting
+                  InkWell(
+                    onTap: () => _onTabSelected(3),
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 14,
+                            backgroundColor: isDriver ? AppTheme.primaryLight : AppTheme.secondaryLight,
+                            child: Text(
+                              user.fullName.isNotEmpty ? user.fullName[0].toUpperCase() : 'U',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: isDriver ? AppTheme.primaryDark : AppTheme.secondaryDark,
+                              ),
+                            ),
+                          ),
+                          if (screenWidth > 600) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              user.fullName.split(' ').first,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
       body: IndexedStack(
         index: _currentIndex,
-        children: screens,
+        children: _screens,
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (index) {
-          setState(() {
-            _currentIndex = index;
-          });
-          if (kIsWeb) {
-            PlatformStorage.setItem('cs_tab_index', index.toString());
-          }
-        },
-        backgroundColor: Colors.white,
-        elevation: 3,
-        indicatorColor: isCustomer
-            ? AppTheme.secondary.withValues(alpha: 0.15)
-            : AppTheme.primary.withValues(alpha: 0.15),
-        destinations: isCustomer
-            ? const [
-                NavigationDestination(
-                  icon: Icon(Icons.search_outlined),
-                  selectedIcon: Icon(Icons.search, color: AppTheme.secondary),
-                  label: 'Find Rides',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.confirmation_num_outlined),
-                  selectedIcon: Icon(Icons.confirmation_num, color: AppTheme.secondary),
-                  label: 'My Bookings',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.person_outline),
-                  selectedIcon: Icon(Icons.person, color: AppTheme.secondary),
-                  label: 'Passenger Profile',
-                ),
-              ]
-            : const [
-                NavigationDestination(
-                  icon: Icon(Icons.dashboard_outlined),
-                  selectedIcon: Icon(Icons.dashboard, color: AppTheme.primary),
-                  label: 'Driver Trips',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.add_circle_outline),
-                  selectedIcon: Icon(Icons.add_circle, color: AppTheme.primary),
-                  label: 'Post Ride',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.explore_outlined),
-                  selectedIcon: Icon(Icons.explore, color: AppTheme.primary),
-                  label: 'All Rides',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.drive_eta_outlined),
-                  selectedIcon: Icon(Icons.drive_eta, color: AppTheme.primary),
-                  label: 'Driver Profile',
-                ),
-              ],
+      bottomNavigationBar: isDesktop
+          ? null
+          : Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: AppTheme.border, width: 1)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 10,
+                    offset: const Offset(0, -3),
+                  ),
+                ],
+              ),
+              child: NavigationBar(
+                selectedIndex: _currentIndex,
+                onDestinationSelected: _onTabSelected,
+                backgroundColor: Colors.white,
+                elevation: 0,
+                indicatorColor: isDriver
+                    ? AppTheme.primary.withValues(alpha: 0.15)
+                    : AppTheme.secondary.withValues(alpha: 0.15),
+                destinations: [
+                  const NavigationDestination(
+                    icon: Icon(Icons.search_rounded),
+                    selectedIcon: Icon(Icons.search_rounded, color: AppTheme.primary),
+                    label: 'Find Rides',
+                  ),
+                  const NavigationDestination(
+                    icon: Icon(Icons.add_circle_outline_rounded),
+                    selectedIcon: Icon(Icons.add_circle_rounded, color: AppTheme.primary),
+                    label: 'Offer Ride',
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.confirmation_num_outlined),
+                    selectedIcon: Icon(Icons.confirmation_num_rounded,
+                        color: isDriver ? AppTheme.primary : AppTheme.secondary),
+                    label: 'My Trips',
+                  ),
+                  const NavigationDestination(
+                    icon: Icon(Icons.person_outline_rounded),
+                    selectedIcon: Icon(Icons.person_rounded, color: AppTheme.primary),
+                    label: 'Profile',
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _buildDesktopNavLink(int index, String label, IconData icon) {
+    final isSelected = _currentIndex == index;
+    return InkWell(
+      onTap: () => _onTabSelected(index),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFF1F5F9) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                color: isSelected ? AppTheme.primaryDark : AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRolePillItem({
+    required String label,
+    required IconData icon,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.06),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: isSelected ? AppTheme.primary : AppTheme.textMuted,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                color: isSelected ? AppTheme.textPrimary : AppTheme.textMuted,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

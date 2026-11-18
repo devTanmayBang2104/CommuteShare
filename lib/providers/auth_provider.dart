@@ -99,6 +99,17 @@ class AuthProvider with ChangeNotifier {
     }
   }
 
+  Future<void> switchRole(String newRole) async {
+    final u = currentUser;
+    await updateProfile(
+      fullName: u.fullName,
+      phone: u.phone,
+      userRole: newRole,
+      carModel: u.carModel,
+      carPlate: u.carPlate,
+    );
+  }
+
   Future<void> signOut() async {
     await _authService.signOut();
     notifyListeners();

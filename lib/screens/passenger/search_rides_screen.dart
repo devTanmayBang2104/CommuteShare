@@ -335,44 +335,9 @@ class _SearchRidesScreenState extends State<SearchRidesScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        titleSpacing: 20,
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(7),
-              decoration: BoxDecoration(
-                gradient: AppTheme.primaryGradient,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.directions_car_rounded, color: Colors.white, size: 20),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              _hasSearched ? 'Search Results' : 'CommuteShare',
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19),
-            ),
-          ],
-        ),
-        actions: [
-          if (_hasSearched)
-            TextButton.icon(
-              onPressed: _resetToLanding,
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: const Text('New Search'),
-            )
-          else
-            IconButton(
-              icon: const Icon(Icons.refresh_rounded),
-              tooltip: 'Refresh',
-              onPressed: () => rideProvider.loadRides(),
-            ),
-          const SizedBox(width: 8),
-        ],
-      ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 820),
+          constraints: const BoxConstraints(maxWidth: 860),
           child: _hasSearched
               ? _buildSearchResultsView(sortedRides, rideProvider.isLoading, currentUserId)
               : _buildLandingPageView(userName, rideProvider.rides),

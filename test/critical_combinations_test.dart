@@ -1,11 +1,9 @@
-import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:commute_share/models/ride_model.dart';
 import 'package:commute_share/models/booking_model.dart';
 import 'package:commute_share/models/user_model.dart';
 import 'package:commute_share/services/ride_service.dart';
 import 'package:commute_share/services/booking_service.dart';
-import 'package:commute_share/providers/ride_provider.dart';
 import 'package:commute_share/providers/booking_provider.dart';
 
 void main() {
@@ -16,11 +14,9 @@ void main() {
   // =========================================================================
   group('Matrix 1: Combinatorial Seat Reservation & Boundary Attack Guards', () {
     late RideService rideService;
-    late BookingService bookingService;
 
     setUp(() {
       rideService = RideService();
-      bookingService = BookingService();
     });
 
     test('Combinations of Available vs Requested Seats (1..N)', () async {
