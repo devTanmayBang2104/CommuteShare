@@ -1009,7 +1009,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
               const SizedBox(height: 12),
               if (ride.status == 'completed')
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
                     color: AppTheme.success.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(12),
@@ -1027,46 +1028,47 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
                     ],
                   ),
                 )
-              else
-                Row(
-                  children: [
-                    if (ride.status == 'scheduled')
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            await rideProvider.updateRideStatus(ride.rideId, 'ongoing');
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Trip marked as ongoing! Passengers can now be verified via OTP.'),
-                                  backgroundColor: AppTheme.primary,
-                                ),
-                              );
-                            }
-                          },
-                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: const Text('Start Trip'),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 9),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              else if (ride.status == 'scheduled')
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      await rideProvider.updateRideStatus(ride.rideId, 'ongoing');
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Trip marked as ongoing! Passengers can now be verified via OTP.'),
+                            backgroundColor: AppTheme.primary,
                           ),
-                        ),
-                      ),
-                    if (ride.status == 'scheduled') const SizedBox(width: 8),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () => _showCompleteRideDialog(context, ride),
-                        icon: const Icon(Icons.flag_rounded, size: 18, color: Colors.white),
-                        label: const Text('Mark Completed'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.success,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 9),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.play_arrow_rounded, size: 20, color: Colors.white),
+                    label: const Text('Start Trip', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      elevation: 0,
                     ),
-                  ],
+                  ),
+                )
+              else if (ride.status == 'ongoing')
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () => _showCompleteRideDialog(context, ride),
+                    icon: const Icon(Icons.flag_rounded, size: 20, color: Colors.white),
+                    label: const Text('Mark Completed', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.success,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      elevation: 0,
+                    ),
+                  ),
                 ),
 
               const SizedBox(height: 10),
