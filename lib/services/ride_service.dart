@@ -4,11 +4,28 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import '../utils/platform_storage.dart';
 import '../models/ride_model.dart';
+import '../core/system_design.dart';
 import 'mock_data.dart';
 
 class RideService {
   final FirebaseFirestore? firestore;
   final List<RideModel> _localRides = [];
+
+  // Top System Design Components
+  final CircuitBreaker firestoreCircuitBreaker = CircuitBreaker(
+    name: 'FirestoreRides',
+    failureThreshold: 3,
+    resetTimeout: const Duration(seconds: 10),
+  );
+  final TokenBucketRateLimiter searchRateLimiter = TokenBucketRateLimiter(
+    capacity: 15,
+    refillRatePerSecond: 3,
+  );
+  final TieredCacheManager<List<RideModel>> searchCache = TieredCacheManager(
+    namespace: 'ride_searches',
+    maxL1Entries: 50,
+    defaultTtl: const Duration(minutes: 3),
+  );
 
   static const String _projectId = 'commuteshare-f5297';
   static const String _apiKey = 'AIzaSyBqebWLFmez9WAew2CMJlT3Bgnbvx2liMk';
@@ -222,43 +239,61 @@ class RideService {
     required String destination,
     DateTime? date,
   }) async {
-    final allRides = await getAvailableRides();
+    // 1. Enforce Token Bucket Rate Limiting against search scraping
+    searchRateLimiter.tryAcquire();
+
     final originClean = origin.trim().toLowerCase();
     final destClean = destination.trim().toLowerCase();
+    final dateKey = date != null ? '${date.year}-${date.month}-${date.day}' : 'any';
+    final cacheKey = '${originClean}_${destClean}_$dateKey';
 
-    return allRides.where((ride) {
-      final matchesOrigin = originClean.isEmpty ||
-          ride.originCity.toLowerCase().contains(originClean) ||
-          ride.pickupPoint.toLowerCase().contains(originClean);
+    // 2. Cache-Aside Multi-Tier Search Retrieval
+    return searchCache.getOrFetch(cacheKey, () async {
+      final allRides = await getAvailableRides();
+      return allRides.where((ride) {
+        final matchesOrigin = originClean.isEmpty ||
+            ride.originCity.toLowerCase().contains(originClean) ||
+            ride.pickupPoint.toLowerCase().contains(originClean);
 
-      final matchesDest = destClean.isEmpty ||
-          ride.destinationCity.toLowerCase().contains(destClean) ||
-          ride.dropPoint.toLowerCase().contains(destClean);
+        final matchesDest = destClean.isEmpty ||
+            ride.destinationCity.toLowerCase().contains(destClean) ||
+            ride.dropPoint.toLowerCase().contains(destClean);
 
-      bool matchesDate = true;
-      if (date != null) {
-        matchesDate = ride.departureTime.year == date.year &&
-            ride.departureTime.month == date.month &&
-            ride.departureTime.day == date.day;
-      }
+        bool matchesDate = true;
+        if (date != null) {
+          matchesDate = ride.departureTime.year == date.year &&
+              ride.departureTime.month == date.month &&
+              ride.departureTime.day == date.day;
+        }
 
-      return matchesOrigin && matchesDest && matchesDate;
-    }).toList();
+        return matchesOrigin && matchesDest && matchesDate;
+      }).toList();
+    });
   }
 
   Future<RideModel> postRide(RideModel newRide) async {
-    // 1. Direct Cloud Firestore write via REST API
+    // 1. Direct Cloud Firestore write via REST API protected by Circuit Breaker
     try {
-      final url = '$_baseUrl/${newRide.rideId}?key=$_apiKey';
-      final body = jsonEncode(_rideToFirestoreRest(newRide));
-      final resp = await http.patch(
-        Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
-        body: body,
-      );
-      debugPrint('Posted ride to Cloud Firestore: ${resp.statusCode}');
+      await firestoreCircuitBreaker.execute(() async {
+        final url = '$_baseUrl/${newRide.rideId}?key=$_apiKey';
+        final body = jsonEncode(_rideToFirestoreRest(newRide));
+        final resp = await http.patch(
+          Uri.parse(url),
+          headers: {'Content-Type': 'application/json'},
+          body: body,
+        );
+        if (resp.statusCode >= 500) {
+          throw Exception('Firestore 5xx Server Error: ${resp.statusCode}');
+        }
+        debugPrint('Posted ride to Cloud Firestore: ${resp.statusCode}');
+      });
     } catch (e) {
       debugPrint('Error posting ride to Cloud Firestore: $e');
+      // Offline outbox queue fallback for guaranteed eventual consistency
+      OfflineOutboxQueue().enqueue(
+        type: 'post_ride',
+        payload: newRide.toMap(),
+      );
     }
 
     // 2. Firestore SDK fallback
@@ -271,6 +306,7 @@ class RideService {
 
     _localRides.insert(0, newRide);
     _persistCustomRidesToStorage();
+    searchCache.clear(); // Cache invalidation on mutation
     return newRide;
   }
 
@@ -313,8 +349,10 @@ class RideService {
         availableSeats: _localRides[index].availableSeats - seatsToBook,
       );
       _persistCustomRidesToStorage();
+      searchCache.clear();
       return true;
     }
+    searchCache.clear();
     return true;
   }
 
@@ -352,8 +390,10 @@ class RideService {
     if (index != -1) {
       _localRides[index] = _localRides[index].copyWith(status: newStatus);
       _persistCustomRidesToStorage();
+      searchCache.clear();
       return true;
     }
+    searchCache.clear();
     return true;
   }
 
@@ -377,6 +417,7 @@ class RideService {
 
     _localRides.removeWhere((r) => r.rideId == rideId);
     _persistCustomRidesToStorage();
+    searchCache.clear();
     return true;
   }
 

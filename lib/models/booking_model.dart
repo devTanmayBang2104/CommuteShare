@@ -41,6 +41,11 @@ class BookingModel {
     return val.toString();
   }
 
+  bool verifyOtp(String candidate) {
+    if (candidate.trim().isEmpty) return false;
+    return otp.trim() == candidate.trim();
+  }
+
   Map<String, dynamic> toMap() {
     final map = {
       'bookingId': bookingId,

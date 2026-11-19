@@ -4,10 +4,28 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import '../utils/platform_storage.dart';
 import '../models/booking_model.dart';
+import '../core/system_design.dart';
+
+class OtpLockedException implements Exception {
+  final String message;
+  OtpLockedException(this.message);
+
+  @override
+  String toString() => message;
+}
 
 class BookingService {
   final FirebaseFirestore? firestore;
   final List<BookingModel> _localBookings = [];
+
+  // Top System Design Components
+  final CircuitBreaker firestoreCircuitBreaker = CircuitBreaker(
+    name: 'FirestoreBookings',
+    failureThreshold: 3,
+    resetTimeout: const Duration(seconds: 10),
+  );
+  final OtpBruteForceGuard otpGuard = OtpBruteForceGuard();
+  final IdempotencyManager idempotencyManager = IdempotencyManager();
 
   static const String _projectId = 'commuteshare-f5297';
   static const String _apiKey = 'AIzaSyBqebWLFmez9WAew2CMJlT3Bgnbvx2liMk';
@@ -183,19 +201,42 @@ class BookingService {
     }
   }
 
-  Future<BookingModel> createBooking(BookingModel booking) async {
-    // 1. Post to Cloud Firestore REST
-    try {
-      final url = '$_baseUrl/${booking.bookingId}?key=$_apiKey';
-      final body = jsonEncode(_bookingToFirestoreRest(booking));
-      await http.patch(
-        Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
-        body: body,
+  Future<BookingModel> createBooking(
+    BookingModel booking, {
+    String? idempotencyKey,
+  }) async {
+    if (idempotencyKey != null && idempotencyKey.isNotEmpty) {
+      return idempotencyManager.execute(
+        idempotencyKey: idempotencyKey,
+        operation: () => _createBookingInternal(booking),
       );
+    }
+    return _createBookingInternal(booking);
+  }
+
+  Future<BookingModel> _createBookingInternal(BookingModel booking) async {
+    // 1. Post to Cloud Firestore REST protected by Circuit Breaker
+    try {
+      await firestoreCircuitBreaker.execute(() async {
+        final url = '$_baseUrl/${booking.bookingId}?key=$_apiKey';
+        final body = jsonEncode(_bookingToFirestoreRest(booking));
+        final resp = await http.patch(
+          Uri.parse(url),
+          headers: {'Content-Type': 'application/json'},
+          body: body,
+        );
+        if (resp.statusCode >= 500) {
+          throw Exception('Firestore 5xx Server Error: ${resp.statusCode}');
+        }
+      });
       debugPrint('Created booking in Cloud Firestore: ${booking.bookingId}');
     } catch (e) {
       debugPrint('Error saving booking to Cloud Firestore: $e');
+      // Offline outbox queue fallback for guaranteed eventual consistency
+      OfflineOutboxQueue().enqueue(
+        type: 'create_booking',
+        payload: booking.toMap(),
+      );
     }
 
     // 2. Firestore SDK fallback
@@ -214,6 +255,25 @@ class BookingService {
     }
     _persistBookingsToStorage();
     return booking;
+  }
+
+  /// Verifies booking OTP with Brute-Force Rate Limiting Guard
+  bool verifyBookingOtp(BookingModel booking, String enteredOtp) {
+    if (otpGuard.isLocked(booking.bookingId)) {
+      final remaining = otpGuard.getRemainingLockoutSeconds(booking.bookingId);
+      throw OtpLockedException(
+        'Too many invalid OTP attempts. Verification locked for ${remaining}s.',
+      );
+    }
+
+    final isValid = booking.verifyOtp(enteredOtp);
+    if (isValid) {
+      otpGuard.recordSuccess(booking.bookingId);
+      return true;
+    } else {
+      otpGuard.recordFailure(booking.bookingId);
+      return false;
+    }
   }
 
   Future<List<BookingModel>> getUserBookings(String passengerId) async {
