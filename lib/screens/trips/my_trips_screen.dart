@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +9,8 @@ import '../../models/booking_model.dart';
 import '../../models/ride_model.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/osm_map_widget.dart';
+import '../../utils/platform_storage.dart';
+import '../../services/mock_data.dart';
 
 class MyTripsScreen extends StatefulWidget {
   const MyTripsScreen({super.key});
@@ -32,6 +35,37 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
           context.read<BookingProvider>().loadDriverBookings(user.uid);
         }
         context.read<RideProvider>().loadRides();
+
+        if (kIsWeb) {
+          final modal = PlatformStorage.getItem('cs_modal');
+          final sampleBooking = BookingModel(
+            bookingId: 'b_demo_pass_1',
+            rideId: 'ride_mock_001',
+            passengerId: '4lkCxfH7aGYVKKbzlwVu08jwJIk2',
+            passengerName: 'Rahul Sharma',
+            passengerPhone: '+91 9123456780',
+            driverId: 'ySR3l4KYs2NgUKC4NmmPymINnce2',
+            driverName: 'Tanmay Bange',
+            originCity: 'Mumbai',
+            destinationCity: 'Pune',
+            seatsBooked: 2,
+            totalPrice: 500.0,
+            status: modal == 'rating' ? 'completed' : 'confirmed',
+            otp: '8421',
+            departureTime: DateTime.now().add(const Duration(hours: 4)),
+            bookedAt: DateTime.now().subtract(const Duration(hours: 2)),
+          );
+
+          if (modal == 'verify_otp') {
+            _showVerifyOtpDialog(context, sampleBooking, () {});
+          } else if (modal == 'route_map') {
+            _showOsmMapModal(context, sampleBooking);
+          } else if (modal == 'complete_trip') {
+            _showCompleteRideDialog(context, MockData.initialRides.first);
+          } else if (modal == 'rating') {
+            _showRatingDialog(context, sampleBooking);
+          }
+        }
       }
     });
   }

@@ -14,6 +14,8 @@ import 'providers/booking_provider.dart';
 import 'screens/home_screen.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/register_screen.dart';
+import 'screens/passenger/ride_detail_screen.dart';
+import 'services/mock_data.dart';
 import 'utils/platform_storage.dart';
 import 'theme/app_theme.dart';
 
@@ -71,7 +73,9 @@ class CommuteShareApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       home: auth.isLoggedIn
-          ? const HomeScreen()
+          ? (kIsWeb && PlatformStorage.getItem('cs_screen') == 'ride_detail'
+              ? RideDetailScreen(ride: MockData.initialRides.first)
+              : const HomeScreen())
           : (kIsWeb && PlatformStorage.getItem('cs_show_register') == 'true'
               ? const RegisterScreen()
               : const LoginScreen()),

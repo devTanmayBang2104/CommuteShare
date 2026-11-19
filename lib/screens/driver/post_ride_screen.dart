@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +9,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/ride_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/osm_coordinates.dart';
+import '../../utils/platform_storage.dart';
 
 class PostRideScreen extends StatefulWidget {
   const PostRideScreen({super.key});
@@ -44,6 +46,20 @@ class _PostRideScreenState extends State<PostRideScreen> {
   TimeOfDay _departureTime = const TimeOfDay(hour: 9, minute: 0);
   int _totalSeats = 3;
   bool _isPublishing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      final demo = PlatformStorage.getItem('cs_demo_osm');
+      if (demo == 'pickup') {
+        _originCityController.text = 'Latur';
+        _pickupPointController.text = 'Shivaji Chowk';
+        _activeField = 'pickupPoint';
+        _pickupOsmSuggestions = OsmGeoService.searchLocalLandmarks('Shivaji Chowk', cityContext: 'Latur');
+      }
+    }
+  }
 
   static const List<String> _kMasterCities = [
     'Mumbai',
