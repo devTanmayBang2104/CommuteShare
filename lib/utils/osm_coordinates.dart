@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 class OsmLocation {
@@ -720,6 +721,9 @@ class OsmGeoService {
   }
 
   static String getOsmTileUrl(int z, int x, int y) {
+    if (kIsWeb) {
+      return '/tiles/$z/$x/$y.png';
+    }
     return 'https://tile.openstreetmap.org/$z/$x/$y.png';
   }
 

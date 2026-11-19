@@ -315,13 +315,17 @@ class _OsmMapWidgetState extends State<OsmMapWidget> {
                     url,
                     fit: BoxFit.cover,
                     filterQuality: FilterQuality.medium,
-                    errorBuilder: (ctx, err, stack) => Container(
-                      color: const Color(0xFFE2E8F0),
-                      child: Center(
-                        child: Icon(
-                          Icons.map_outlined,
-                          color: Colors.grey.shade400,
-                          size: 32,
+                    errorBuilder: (ctx, err, stack) => Image.network(
+                      'https://tile.openstreetmap.org/$zoom/$tx/$ty.png',
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        color: const Color(0xFFE2E8F0),
+                        child: Center(
+                          child: Icon(
+                            Icons.map_outlined,
+                            color: Colors.grey.shade400,
+                            size: 32,
+                          ),
                         ),
                       ),
                     ),
