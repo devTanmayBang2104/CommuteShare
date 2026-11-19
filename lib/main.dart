@@ -13,6 +13,8 @@ import 'providers/ride_provider.dart';
 import 'providers/booking_provider.dart';
 import 'screens/home_screen.dart';
 import 'screens/auth/login_screen.dart';
+import 'screens/auth/register_screen.dart';
+import 'utils/platform_storage.dart';
 import 'theme/app_theme.dart';
 
 const firebaseWebOptions = FirebaseOptions(
@@ -68,7 +70,11 @@ class CommuteShareApp extends StatelessWidget {
       title: 'CommuteShare',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      home: auth.isLoggedIn ? const HomeScreen() : const LoginScreen(),
+      home: auth.isLoggedIn
+          ? const HomeScreen()
+          : (kIsWeb && PlatformStorage.getItem('cs_show_register') == 'true'
+              ? const RegisterScreen()
+              : const LoginScreen()),
     );
   }
 }
