@@ -318,7 +318,7 @@ class _OsmMapWidgetState extends State<OsmMapWidget> {
                     errorBuilder: (ctx, err, stack) => Image.network(
                       'https://tile.openstreetmap.org/$zoom/$tx/$ty.png',
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
+                      errorBuilder: (c, e, s) => Container(
                         color: const Color(0xFFE2E8F0),
                         child: Center(
                           child: Icon(

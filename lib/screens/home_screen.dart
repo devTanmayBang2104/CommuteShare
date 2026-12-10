@@ -9,7 +9,14 @@ import 'passenger/search_rides_screen.dart';
 import 'driver/post_ride_screen.dart';
 import 'trips/my_trips_screen.dart';
 import 'profile/profile_screen.dart';
+import 'chat/chat_screen.dart';
+import '../services/chat_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/ride_preferences_modal.dart';
+import '../widgets/telemetry_tracking_modal.dart';
+import '../widgets/driver_verification_modal.dart';
+import '../widgets/dynamic_pricing_modal.dart';
+import '../widgets/commuter_pass_modal.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -199,7 +206,114 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
 
-                  const SizedBox(width: 14),
+                  // Advanced Services Menu
+                  PopupMenuButton<String>(
+                    key: const ValueKey('advanced_features_menu_btn'),
+                    tooltip: 'Advanced Highway Features',
+                    icon: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: const Icon(Icons.auto_awesome_rounded, size: 18, color: Color(0xFF7C3AED)),
+                    ),
+                    onSelected: (val) {
+                      switch (val) {
+                        case 'telemetry':
+                          showDialog(context: context, builder: (_) => const TelemetryTrackingModal());
+                          break;
+                        case 'kyc':
+                          showDialog(
+                            context: context,
+                            builder: (_) => DriverVerificationModal(
+                              driverId: user.uid,
+                              driverName: user.fullName,
+                              isDriverOwner: user.userRole == 'driver',
+                            ),
+                          );
+                          break;
+                        case 'pricing':
+                          showDialog(context: context, builder: (_) => const DynamicPricingModal());
+                          break;
+                        case 'commuter':
+                          showDialog(context: context, builder: (_) => CommuterPassModal(userId: user.uid, userName: user.fullName));
+                          break;
+                        case 'preferences':
+                          showDialog(context: context, builder: (_) => const RidePreferencesModal());
+                          break;
+                      }
+                    },
+                    itemBuilder: (ctx) => [
+                      const PopupMenuItem(
+                        value: 'telemetry',
+                        child: Row(
+                          children: [
+                            Icon(Icons.satellite_alt_rounded, size: 18, color: AppTheme.primary),
+                            SizedBox(width: 10),
+                            Text('Live Telemetry & Geofence', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'kyc',
+                        child: Row(
+                          children: [
+                            Icon(Icons.verified_user_rounded, size: 18, color: Color(0xFFFFA000)),
+                            SizedBox(width: 10),
+                            Text('Driver KYC & Trust Score', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'pricing',
+                        child: Row(
+                          children: [
+                            Icon(Icons.currency_rupee_rounded, size: 18, color: AppTheme.accent),
+                            SizedBox(width: 10),
+                            Text('Surge & FASTag Toll Split', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'commuter',
+                        child: Row(
+                          children: [
+                            Icon(Icons.confirmation_num_rounded, size: 18, color: Color(0xFF00897B)),
+                            SizedBox(width: 10),
+                            Text('Recurring Commuter Pass', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'preferences',
+                        child: Row(
+                          children: [
+                            Icon(Icons.tune_rounded, size: 18, color: Color(0xFFEC4899)),
+                            SizedBox(width: 10),
+                            Text('Ride Comfort & Pink Pool', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  IconButton(
+                    icon: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: const Icon(Icons.chat_bubble_outline_rounded, size: 18, color: AppTheme.primary),
+                    ),
+                    tooltip: 'Messages & Chats',
+                    onPressed: () => _showChatInboxModal(context, user.uid, user.fullName),
+                  ),
+
+                  const SizedBox(width: 10),
 
                   // User Avatar & Greeting
                   InkWell(
@@ -376,6 +490,144 @@ class _HomeScreenState extends State<HomeScreen> {
                 fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
                 color: isSelected ? AppTheme.textPrimary : AppTheme.textMuted,
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showChatInboxModal(BuildContext context, String currentUserId, String currentUserName) {
+    final rooms = ChatService.instance.getChatRoomsForUser(currentUserId);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        height: MediaQuery.of(context).size.height * 0.65,
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          children: [
+            Container(
+              margin: const EdgeInsets.only(top: 12, bottom: 8),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      gradient: AppTheme.electricTealGradient,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.chat_rounded, color: Colors.white, size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Ride Conversations',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppTheme.textPrimary),
+                        ),
+                        Text(
+                          'Real-time in-app driver & passenger messaging',
+                          style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: rooms.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.chat_bubble_outline_rounded, size: 48, color: Colors.grey.shade400),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'No Active Conversations Yet',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 6),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 32),
+                            child: Text(
+                              'Find any ride or booking and tap "Chat with Driver" to message in real time without refreshing.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      itemCount: rooms.length,
+                      separatorBuilder: (c, i) => const Divider(height: 1, indent: 70),
+                      itemBuilder: (ctx, idx) {
+                        final room = rooms[idx];
+                        return ListTile(
+                          leading: CircleAvatar(
+                            radius: 22,
+                            backgroundColor: AppTheme.primaryLight,
+                            child: Text(
+                              (room['otherUserName'] as String? ?? 'U').isNotEmpty
+                                  ? (room['otherUserName'] as String)[0].toUpperCase()
+                                  : 'U',
+                              style: const TextStyle(fontWeight: FontWeight.w800, color: AppTheme.primaryDark),
+                            ),
+                          ),
+                          title: Text(
+                            room['otherUserName'] as String? ?? 'Ride Partner',
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                          ),
+                          subtitle: Text(
+                            room['lastMessage'] as String? ?? 'Tap to open conversation',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                          ),
+                          trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Colors.grey),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => ChatScreen(
+                                  chatRoomId: room['chatRoomId'] as String,
+                                  currentUserId: currentUserId,
+                                  currentUserName: currentUserName,
+                                  otherUserId: room['otherUserId'] as String? ?? '',
+                                  otherUserName: room['otherUserName'] as String? ?? 'Ride Partner',
+                                  rideContext: 'Commute Ride Chat',
+                                  chatService: ChatService.instance,
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
             ),
           ],
         ),

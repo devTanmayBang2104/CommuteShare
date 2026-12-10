@@ -36,8 +36,17 @@ class _LoginScreenState extends State<LoginScreen> {
     } else if (!success && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Login failed. Please check credentials.'),
+          content: Row(
+            children: [
+              Icon(Icons.error_outline_rounded, color: Colors.white, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text('Firebase Authentication Failed: Invalid email or password.'),
+              ),
+            ],
+          ),
           backgroundColor: AppTheme.error,
+          duration: Duration(seconds: 4),
         ),
       );
     }
@@ -63,15 +72,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     width: 76,
                     height: 76,
                     decoration: BoxDecoration(
-                      gradient: AppTheme.primaryGradient,
+                      gradient: AppTheme.electricTealGradient,
                       borderRadius: BorderRadius.circular(22),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppTheme.primary.withValues(alpha: 0.35),
-                          blurRadius: 18,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
+                      boxShadow: AppTheme.glowShadow,
                     ),
                     child: const Icon(
                       Icons.directions_car_rounded,
@@ -182,15 +185,9 @@ class _LoginScreenState extends State<LoginScreen> {
                           Container(
                             height: 52,
                             decoration: BoxDecoration(
-                              gradient: AppTheme.primaryGradient,
+                              gradient: AppTheme.electricTealGradient,
                               borderRadius: BorderRadius.circular(14),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AppTheme.primary.withValues(alpha: 0.35),
-                                  blurRadius: 14,
-                                  offset: const Offset(0, 6),
-                                ),
-                              ],
+                              boxShadow: AppTheme.glowShadow,
                             ),
                             child: ElevatedButton(
                               onPressed: auth.isLoading ? null : _submitLogin,

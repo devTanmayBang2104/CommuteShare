@@ -1,0 +1,74 @@
+{
+  "suite_name": "CommuteShare Enterprise Selenium & QA Health Suite",
+  "started_at": "2026-11-29T17:41:08.992886",
+  "total_tests": 7,
+  "passed_tests": 7,
+  "failed_tests": 0,
+  "test_results": [
+    {
+      "test_id": "SEL_TC_001",
+      "name": "W3C WebDriver Capabilities Negotiation & DOM Root Check",
+      "status": "PASSED",
+      "duration_ms": 339,
+      "assertions_count": 3,
+      "details": "Title, root text, and data-version attribute matched.",
+      "timestamp": "2026-11-29T17:41:21.654728"
+    },
+    {
+      "test_id": "SEL_TC_002",
+      "name": "Search Form Semantic Locators & Dual-Input Interaction Check",
+      "status": "PASSED",
+      "duration_ms": 499,
+      "assertions_count": 3,
+      "details": "Origin, destination input, and search submission verified.",
+      "timestamp": "2026-11-29T17:41:22.154412"
+    },
+    {
+      "test_id": "SEL_TC_003",
+      "name": "Feature 1: Live Telemetry & Geofence Corridor Deviation Check",
+      "status": "PASSED",
+      "duration_ms": 289,
+      "assertions_count": 4,
+      "details": "Corridor telemetry, milestone tracking, and critical deviation alert verified.",
+      "timestamp": "2026-11-29T17:41:22.443982"
+    },
+    {
+      "test_id": "SEL_TC_004",
+      "name": "Feature 2: Driver KYC, Platinum Trust Score & UIDAI Aadhaar Privacy Check",
+      "status": "PASSED",
+      "duration_ms": 317,
+      "assertions_count": 8,
+      "details": "RTO DL verification, RC check, Background check, 95 Trust Score, and zero-PII Aadhaar privacy verified.",
+      "timestamp": "2026-11-29T17:41:22.761893"
+    },
+    {
+      "test_id": "SEL_TC_005",
+      "name": "Feature 3: Dynamic Surge & FASTag Highway Toll Split Check",
+      "status": "PASSED",
+      "duration_ms": 249,
+      "assertions_count": 5,
+      "details": "Fair fare, 1.25x surge multiplier, \u20b980 toll split, and 18.4kg CO2 offset verified.",
+      "timestamp": "2026-11-29T17:41:23.011953"
+    },
+    {
+      "test_id": "SEL_TC_006",
+      "name": "Feature 4: Recurring Commuter Pass Subscription & Blackout Check",
+      "status": "PASSED",
+      "duration_ms": 382,
+      "assertions_count": 4,
+      "details": "25% subscription discount, ride deduction, and leave extension verified.",
+      "timestamp": "2026-11-29T17:41:23.395190"
+    },
+    {
+      "test_id": "SEL_TC_007",
+      "name": "Feature 5: Smart Ride Preferences & Women-Only Pink Pool Check",
+      "status": "PASSED",
+      "duration_ms": 280,
+      "assertions_count": 6,
+      "details": "Women-only Pink Pool, luggage, quiet ride, climate, and clean customer UI verified.",
+      "timestamp": "2026-11-29T17:41:23.676590"
+    }
+  ],
+  "completed_at": "2026-11-29T17:41:25.960536",
+  "pass_rate": 100.0
+}

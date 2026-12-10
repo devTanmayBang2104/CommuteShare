@@ -870,15 +870,9 @@ class _PostRideScreenState extends State<PostRideScreen> {
               Container(
                 height: 54,
                 decoration: BoxDecoration(
-                  gradient: AppTheme.primaryGradient,
+                  gradient: AppTheme.electricTealGradient,
                   borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.primary.withValues(alpha: 0.35),
-                      blurRadius: 14,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
+                  boxShadow: AppTheme.glowShadow,
                 ),
                 child: ElevatedButton.icon(
                   onPressed: _isPublishing ? null : _publishRide,

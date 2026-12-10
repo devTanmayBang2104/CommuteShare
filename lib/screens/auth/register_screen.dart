@@ -155,18 +155,31 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   const SizedBox(height: 14),
                 ],
 
-                const SizedBox(height: 14),
-                SizedBox(
-                  height: 50,
+                const SizedBox(height: 16),
+                Container(
+                  height: 52,
+                  decoration: BoxDecoration(
+                    gradient: AppTheme.electricTealGradient,
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: AppTheme.glowShadow,
+                  ),
                   child: ElevatedButton(
                     onPressed: auth.isLoading ? null : _submitRegister,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
                     child: auth.isLoading
                         ? const SizedBox(
                             height: 20,
                             width: 20,
                             child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                           )
-                        : Text('Register as ${_selectedRole == 'passenger' ? 'Customer' : 'Driver'}', style: const TextStyle(fontSize: 16)),
+                        : Text(
+                            'Register as ${_selectedRole == 'passenger' ? 'Customer' : 'Driver'}',
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white),
+                          ),
                   ),
                 ),
               ],

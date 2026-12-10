@@ -87,17 +87,55 @@ CommuteShare incorporates five core enterprise distributed system patterns to en
 
 ---
 
-## 🧪 Comprehensive Test Suite
+## ⚡ 5 Ultra-Advanced Enterprise Features (v2.0)
 
-The automated test suite verifies business logic, security matrices, geocoding algorithms, and the complete System Design suite:
+In addition to the core carpooling features, CommuteShare features 5 enterprise subsystems with automated Selenium W3C test checks:
 
+### 1. 🛰️ Live Corridor Geofencing & Telemetry Tracking with Deviation Engine
+- Real-time vehicle GPS ping tracking, speed monitoring, and dynamic ETA progression across major regional corridors (e.g., Mumbai–Pune Expressway).
+- Automated Haversine distance geofence engine flagging route corridor deviations (>3.5 km) and expressway overspeeding (>110 km/h).
+
+### 2. 🛡️ Driver KYC Verification & Trust/Safety Compliance Subsystem
+- Real-time format validation for Indian Driving Licenses (RTO), Vehicle Registration Certificates (RC), and UIDAI Masked Aadhaar.
+- Automated weighted scoring algorithm computing a 0–100 **Trust Score** and multi-tier verification badges (`Platinum`, `Gold`, `Silver`).
+
+### 3. ⚡ Dynamic Surge Pricing & FASTag Electronic Toll-Sharing Optimizer
+- Dynamic time-of-day rush and monsoon weather surge pricing multipliers (1.0x to 1.6x).
+- Automated FASTag electronic toll splitting across vehicle occupants (e.g. Khalapur + Talegaon toll ₹320 split equally per passenger).
+- Multi-powertrain fuel economics breakdown (EV, Petrol, Diesel, CNG) with verified CO2 offset tracking.
+
+### 4. 🎟️ Recurring Commuter Pass & Scheduled Carpool Pools
+- Daily office commuter subscriptions (Weekly 15% discount, Monthly 25% discount, Quarterly 35% discount).
+- Boarding check-in trip deduction and vacation blackout date management with automated validity extensions.
+- Scheduled corporate carpool pools (e.g., Thane ➔ Hinjewadi IT Park).
+
+### 5. 🧪 End-to-End Selenium Testing Suite & QA Health Automation Center
+- In-app interactive QA Health Dashboard running 8 automated system diagnostics with real-time logging.
+- Python 3 / Selenium 4.x Headless Chrome automated test runner (`test/selenium/test_selenium_suite.py`) validating W3C WebDriver semantic selectors, accessibility trees, and end-to-end user workflows.
+
+---
+
+## 🧪 Comprehensive Test Suite & Selenium QA Checks
+
+### 1. Flutter Unit & Integration Tests (116 Tests)
 ```bash
 flutter test
 ```
+**Results:**
+```
+00:24 +116: All tests passed!
+```
+
+### 2. Selenium E2E Headless Test Suite
+```bash
+python test/selenium/test_selenium_suite.py
+```
+*Or on Windows: run `test\selenium\run_selenium.bat`*
 
 **Results:**
 ```
-00:40 +93: All tests passed!
+Ran 7 tests in 6.356s
+OK (100% Passed)
 ```
 
 ---

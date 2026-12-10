@@ -10,6 +10,14 @@ import '../../providers/booking_provider.dart';
 import '../../providers/ride_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/osm_map_widget.dart';
+import '../chat/chat_screen.dart';
+import '../payment/fare_split_modal.dart';
+import '../safety/sos_dialog.dart';
+import '../../services/chat_service.dart';
+import '../../services/fare_split_service.dart';
+import '../../services/sos_service.dart';
+import '../../widgets/interactive_cabin_seat_selector.dart';
+import '../../widgets/ride_route_food_stops_card.dart';
 
 class RideDetailScreen extends StatefulWidget {
   final RideModel ride;
@@ -129,25 +137,24 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
               const SizedBox(height: 12),
               // OTP Banner
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFFEF3C7), Color(0xFFFDE68A)],
-                  ),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.amber.shade400),
+                  gradient: AppTheme.amberGradient,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: AppTheme.amberGlowShadow,
+                  border: Border.all(color: Colors.amber.shade400, width: 1.2),
                 ),
                 child: Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.all(9),
                       decoration: const BoxDecoration(
                         color: Colors.white,
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.key_rounded, color: Color(0xFFB45309), size: 20),
+                      child: const Icon(Icons.key_rounded, color: Color(0xFFB45309), size: 22),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -155,26 +162,27 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                           const Text(
                             'ONE-TIME RIDE START OTP',
                             style: TextStyle(
-                              fontSize: 10,
+                              fontSize: 10.5,
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 0.6,
-                              color: Color(0xFFB45309),
+                              letterSpacing: 0.8,
+                              color: Color(0xFF92400E),
                             ),
                           ),
                           const SizedBox(height: 2),
                           Text(
                             randomOtp,
                             style: const TextStyle(
-                              fontSize: 24,
+                              fontSize: 26,
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 4,
+                              letterSpacing: 5,
                               color: Color(0xFF78350F),
+                              fontFamily: 'monospace',
                             ),
                           ),
                           const SizedBox(height: 2),
                           const Text(
                             'Share this OTP with your driver at pickup to begin the trip.',
-                            style: TextStyle(fontSize: 11, color: Color(0xFF92400E)),
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
                           ),
                         ],
                       ),
@@ -489,8 +497,126 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                       ],
                     ),
                   ],
+                  const SizedBox(height: 14),
+                  const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                  const SizedBox(height: 12),
+                  // Advanced Feature Action Bar
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            if (currentUser.uid == ride.driverId) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('You are the driver of this ride. To chat with passengers, open My Trips > Passengers Reserved.'),
+                                  backgroundColor: AppTheme.primary,
+                                  duration: Duration(seconds: 4),
+                                ),
+                              );
+                              return;
+                            }
+                            final chatRoomId = ChatService.instance.generateChatRoomId(
+                              ride.rideId,
+                              currentUser.uid,
+                              ride.driverId,
+                            );
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => ChatScreen(
+                                  chatRoomId: chatRoomId,
+                                  currentUserId: currentUser.uid,
+                                  currentUserName: currentUser.fullName,
+                                  otherUserId: ride.driverId,
+                                  otherUserName: ride.driverName,
+                                  rideContext: '${ride.originCity} → ${ride.destinationCity}',
+                                  chatService: ChatService.instance,
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16, color: AppTheme.primary),
+                          label: const Text('Chat', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            side: const BorderSide(color: AppTheme.primary, width: 1.2),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            FareSplitModal.show(
+                              context,
+                              ride: ride,
+                              currentUserId: currentUser.uid,
+                              currentUserName: currentUser.fullName,
+                              fareSplitService: FareSplitService.instance,
+                            );
+                          },
+                          icon: const Icon(Icons.calculate_outlined, size: 16, color: AppTheme.secondary),
+                          label: const Text('Fare Split', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.secondary)),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            side: const BorderSide(color: AppTheme.secondary, width: 1.2),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      InkWell(
+                        onTap: () {
+                          SosDialog.show(
+                            context,
+                            userId: currentUser.uid,
+                            userName: currentUser.fullName,
+                            rideId: ride.rideId,
+                            latitude: ride.pickupLat,
+                            longitude: ride.pickupLon,
+                            sosService: SosService.instance,
+                          );
+                        },
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF2F2),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFFCA5A5), width: 1.2),
+                          ),
+                          child: const Icon(Icons.emergency_rounded, size: 18, color: Color(0xFFDC2626)),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
+            ),
+            const SizedBox(height: 16),
+
+            // Highway Pitstops & Food Stops along this Route (200 Real Eateries)
+            RideRouteFoodStopsCard(
+              originCity: ride.originCity,
+              destinationCity: ride.destinationCity,
+            ),
+            const SizedBox(height: 16),
+
+            // Interactive Cabin Seat Layout Selector
+            InteractiveCabinSeatSelector(
+              totalCapacity: ride.totalSeats,
+              availableSeats: ride.availableSeats,
+              pricePerSeat: ride.pricePerSeat,
+              carModel: ride.carModel,
+              driverName: ride.driverName,
+              selectedSeatsCount: _seatsToBook,
+              onSeatsChanged: (count, seatNames) {
+                setState(() {
+                  _seatsToBook = count;
+                });
+              },
             ),
             const SizedBox(height: 16),
 
@@ -618,17 +744,11 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                 height: 54,
                 decoration: BoxDecoration(
                   gradient: (ride.availableSeats > 0 && !_isBooking)
-                      ? AppTheme.primaryGradient
+                      ? AppTheme.electricTealGradient
                       : null,
                   borderRadius: BorderRadius.circular(16),
                   boxShadow: (ride.availableSeats > 0 && !_isBooking)
-                      ? [
-                          BoxShadow(
-                            color: AppTheme.primary.withValues(alpha: 0.35),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6),
-                          ),
-                        ]
+                      ? AppTheme.glowShadow
                       : null,
                 ),
                 child: ElevatedButton(

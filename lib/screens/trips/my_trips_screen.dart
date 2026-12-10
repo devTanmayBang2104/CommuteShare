@@ -11,6 +11,12 @@ import '../../theme/app_theme.dart';
 import '../../widgets/osm_map_widget.dart';
 import '../../utils/platform_storage.dart';
 import '../../services/mock_data.dart';
+import '../chat/chat_screen.dart';
+import '../payment/fare_split_modal.dart';
+import '../safety/sos_dialog.dart';
+import '../../services/chat_service.dart';
+import '../../services/fare_split_service.dart';
+import '../../services/sos_service.dart';
 
 class MyTripsScreen extends StatefulWidget {
   const MyTripsScreen({super.key});
@@ -473,6 +479,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
                     ],
                   ),
                 ),
+                _buildActiveSosBanner(context, user.uid, user.fullName),
                 Expanded(child: _buildBookedList(userBookings, bookingProvider)),
               ],
             ),
@@ -528,6 +535,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
                   ],
                 ),
               ),
+              _buildActiveSosBanner(context, user.uid, user.fullName),
               const SizedBox(height: 8),
               // Segmented Pill Tab Bar for Driver
               Padding(
@@ -698,49 +706,83 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
 
               // OTP VERIFICATION CARD
               if (booking.status == 'confirmed') ...[
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFFFEF3C7), Color(0xFFFDE68A)],
-                    ),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.amber.shade300),
+                    gradient: AppTheme.amberGradient,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: AppTheme.amberGlowShadow,
+                    border: Border.all(color: Colors.amber.shade400, width: 1.2),
                   ),
                   child: Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(7),
-                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                        child: const Icon(Icons.key_rounded, size: 18, color: Color(0xFFB45309)),
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.08),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(Icons.key_rounded, size: 20, color: Color(0xFFB45309)),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'RIDE START OTP',
-                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFFB45309), letterSpacing: 0.5),
+                            Row(
+                              children: const [
+                                Icon(Icons.lock_outline_rounded, size: 12, color: Color(0xFF92400E)),
+                                SizedBox(width: 4),
+                                Text(
+                                  'RIDE START OTP',
+                                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Color(0xFF92400E), letterSpacing: 0.8),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 1),
+                            const SizedBox(height: 2),
                             Text(
                               booking.otp,
-                              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 3, color: Color(0xFF78350F)),
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 5,
+                                color: Color(0xFF78350F),
+                                fontFamily: 'monospace',
+                              ),
                             ),
                           ],
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.8),
-                          borderRadius: BorderRadius.circular(8),
+                          color: Colors.white.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.04),
+                              blurRadius: 4,
+                            ),
+                          ],
                         ),
-                        child: const Text(
-                          'Share at Pickup',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            Icon(Icons.qr_code_rounded, size: 14, color: Color(0xFF92400E)),
+                            SizedBox(width: 5),
+                            Text(
+                              'Share at Pickup',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -829,6 +871,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
                   ),
                 ),
               ),
+              _buildBookingQuickActions(context, booking),
               const SizedBox(height: 10),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
@@ -1063,8 +1106,14 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
                   ),
                 )
               else if (ride.status == 'scheduled')
-                SizedBox(
+                Container(
                   width: double.infinity,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    gradient: AppTheme.electricTealGradient,
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: AppTheme.glowShadow,
+                  ),
                   child: ElevatedButton.icon(
                     onPressed: () async {
                       await rideProvider.updateRideStatus(ride.rideId, 'ongoing');
@@ -1077,30 +1126,42 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
                         );
                       }
                     },
-                    icon: const Icon(Icons.play_arrow_rounded, size: 20, color: Colors.white),
-                    label: const Text('Start Trip', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 22, color: Colors.white),
+                    label: const Text('Start Trip', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: Colors.white)),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      elevation: 0,
+                      backgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
                   ),
                 )
               else if (ride.status == 'ongoing')
-                SizedBox(
+                Container(
                   width: double.infinity,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF059669), Color(0xFF10B981)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
                   child: ElevatedButton.icon(
                     onPressed: () => _showCompleteRideDialog(context, ride),
                     icon: const Icon(Icons.flag_rounded, size: 20, color: Colors.white),
-                    label: const Text('Mark Completed', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    label: const Text('Mark Completed', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: Colors.white)),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.success,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      elevation: 0,
+                      backgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
                   ),
                 ),
@@ -1148,6 +1209,186 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
           ),
         );
       },
+    );
+  }
+
+  Widget _buildActiveSosBanner(BuildContext context, String currentUserId, String currentUserName) {
+    final alert = SosService.instance.activeAlert;
+    if (alert == null || alert.status != 'active') return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFFCA5A5), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFFEF4444).withValues(alpha: 0.2),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.emergency_rounded, color: Color(0xFFDC2626), size: 28),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '🚨 EMERGENCY SOS BROADCAST ACTIVE',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF991B1B),
+                  ),
+                ),
+                Text(
+                  'Alert ID: ${alert.alertId} • Reason: ${alert.description ?? "SOS Triggered"}',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFFB91C1C), fontWeight: FontWeight.w500),
+                ),
+              ],
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              SosDialog.show(
+                context,
+                userId: currentUserId,
+                userName: currentUserName,
+                rideId: alert.rideId,
+                bookingId: alert.bookingId,
+                sosService: SosService.instance,
+              );
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Manage', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBookingQuickActions(BuildContext context, BookingModel booking) {
+    final rideProvider = context.read<RideProvider>();
+    final matchingRide = rideProvider.rides.where((r) => r.rideId == booking.rideId).firstOrNull ??
+        RideModel(
+          rideId: booking.rideId,
+          driverId: booking.driverId,
+          driverName: booking.driverName,
+          driverPhone: '+91 9876543210',
+          carModel: 'Verified Carpool',
+          originCity: booking.originCity,
+          destinationCity: booking.destinationCity,
+          pickupPoint: booking.originCity,
+          dropPoint: booking.destinationCity,
+          departureTime: booking.departureTime,
+          totalSeats: 4,
+          availableSeats: 2,
+          pricePerSeat: booking.seatsBooked > 0 ? booking.totalPrice / booking.seatsBooked : 200,
+          createdAt: booking.bookedAt,
+        );
+
+    final auth = context.read<AuthProvider>();
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () {
+                final isDriver = auth.currentUser.uid == booking.driverId;
+                final otherUserId = isDriver ? booking.passengerId : booking.driverId;
+                final otherUserName = isDriver ? booking.passengerName : booking.driverName;
+                final chatRoomId = ChatService.instance.generateChatRoomId(
+                  booking.rideId,
+                  booking.passengerId,
+                  booking.driverId,
+                );
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ChatScreen(
+                      chatRoomId: chatRoomId,
+                      currentUserId: auth.currentUser.uid,
+                      currentUserName: auth.currentUser.fullName,
+                      otherUserId: otherUserId,
+                      otherUserName: otherUserName,
+                      rideContext: '${booking.originCity} → ${booking.destinationCity}',
+                      chatService: ChatService.instance,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 14, color: AppTheme.primary),
+              label: Text(
+                auth.currentUser.uid == booking.driverId ? 'Chat with Passenger' : 'Chat with Driver',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                side: const BorderSide(color: AppTheme.primary, width: 1.2),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () {
+                FareSplitModal.show(
+                  context,
+                  ride: matchingRide,
+                  booking: booking,
+                  currentUserId: auth.currentUser.uid,
+                  currentUserName: auth.currentUser.fullName,
+                  fareSplitService: FareSplitService.instance,
+                );
+              },
+              icon: const Icon(Icons.calculate_outlined, size: 14, color: AppTheme.secondary),
+              label: const Text('Fare Split', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.secondary)),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                side: const BorderSide(color: AppTheme.secondary, width: 1.2),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          InkWell(
+            onTap: () {
+              SosDialog.show(
+                context,
+                userId: auth.currentUser.uid,
+                userName: auth.currentUser.fullName,
+                rideId: booking.rideId,
+                bookingId: booking.bookingId,
+                sosService: SosService.instance,
+              );
+            },
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFCA5A5), width: 1.2),
+              ),
+              child: const Icon(Icons.emergency_rounded, size: 18, color: Color(0xFFDC2626)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1300,6 +1541,32 @@ class _BookingsForRideWidgetState extends State<_BookingsForRideWidget> {
                         ],
                       ),
                     ),
+                    IconButton(
+                      icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20, color: AppTheme.primary),
+                      tooltip: 'Chat with ${b.passengerName}',
+                      onPressed: () {
+                        final chatRoomId = ChatService.instance.generateChatRoomId(
+                          b.rideId,
+                          b.passengerId,
+                          b.driverId,
+                        );
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ChatScreen(
+                              chatRoomId: chatRoomId,
+                              currentUserId: b.driverId,
+                              currentUserName: b.driverName,
+                              otherUserId: b.passengerId,
+                              otherUserName: b.passengerName,
+                              rideContext: '${b.originCity} → ${b.destinationCity}',
+                              chatService: ChatService.instance,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 4),
                     if (b.status == 'confirmed')
                       ElevatedButton.icon(
                         onPressed: () {
