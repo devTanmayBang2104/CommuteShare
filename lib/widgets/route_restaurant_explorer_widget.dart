@@ -4,7 +4,7 @@ import '../services/highway_restaurant_service.dart';
 import '../theme/app_theme.dart';
 
 /// Interactive Customer Highway Restaurant & Pitstop Explorer
-/// Displays 200 real, verified highway eateries, dhabas, and cafes
+/// Displays 600+ real, verified highway eateries, dhabas, and cafes across Maharashtra
 /// with instant filtering, search, and stop suggestion.
 class RouteRestaurantExplorerWidget extends StatefulWidget {
   final String? initialCorridor;
@@ -205,7 +205,7 @@ class _RouteRestaurantExplorerWidgetState
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: corridors.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, idx) {
                       final corr = corridors[idx];
                       final isSelected = _selectedCorridor == corr;
@@ -552,7 +552,7 @@ class _RouteRestaurantExplorerWidgetState
                 icon: const Icon(Icons.add_location_alt_rounded, size: 14),
                 label: const Text('Suggest Stop', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primaryColor,
+                  backgroundColor: AppTheme.primary,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -604,7 +604,7 @@ class _RouteRestaurantExplorerWidgetState
   }
 }
 
-/// Helper modal opener for customer to browse all 200 real restaurants
+/// Helper modal opener for customer to browse all 600+ real Maharashtra restaurants
 void showHighwayRestaurantModal(
   BuildContext context, {
   String? initialCorridor,

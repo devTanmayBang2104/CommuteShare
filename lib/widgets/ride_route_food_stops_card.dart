@@ -86,9 +86,9 @@ class RideRouteFoodStopsCard extends StatelessWidget {
               ),
               TextButton.icon(
                 icon: const Icon(Icons.explore_rounded, size: 15),
-                label: const Text('View All 200', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                label: Text('View All ${HighwayRestaurantService.totalCount}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 style: TextButton.styleFrom(
-                  foregroundColor: AppTheme.primaryColor,
+                  foregroundColor: AppTheme.primary,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 ),
                 onPressed: () {
@@ -110,7 +110,7 @@ class RideRouteFoodStopsCard extends StatelessWidget {
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: matchedRestaurants.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
               itemBuilder: (context, idx) {
                 final rest = matchedRestaurants[idx];
                 return Container(
@@ -217,15 +217,15 @@ class RideRouteFoodStopsCard extends StatelessWidget {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                               decoration: BoxDecoration(
-                                color: AppTheme.primaryColor.withValues(alpha: 0.1),
+                                color: AppTheme.primary.withValues(alpha: 0.1),
                                 borderRadius: BorderRadius.circular(6),
                               ),
-                              child: Text(
+                              child: const Text(
                                 '+ Suggest Stop',
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
-                                  color: AppTheme.primaryColor,
+                                  color: AppTheme.primary,
                                 ),
                               ),
                             ),

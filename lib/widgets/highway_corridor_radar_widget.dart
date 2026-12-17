@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/highway_restaurant_service.dart';
 import '../theme/app_theme.dart';
 import 'route_restaurant_explorer_widget.dart';
 
@@ -282,7 +283,7 @@ class _HighwayCorridorRadarWidgetState extends State<HighwayCorridorRadarWidget>
                               );
                             },
                             icon: const Icon(Icons.restaurant_menu_rounded, size: 13, color: Color(0xFF6EE7B7)),
-                            label: const Text('200 Eateries', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6EE7B7))),
+                            label: Text('${HighwayRestaurantService.totalCount} Eateries', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6EE7B7))),
                             style: OutlinedButton.styleFrom(
                               side: const BorderSide(color: Color(0xFF059669)),
                               backgroundColor: const Color(0xFF064E3B).withValues(alpha: 0.5),

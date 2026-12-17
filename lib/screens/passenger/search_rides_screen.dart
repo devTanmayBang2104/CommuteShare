@@ -17,6 +17,7 @@ import '../../widgets/commuter_pass_modal.dart';
 import '../../widgets/ride_preferences_modal.dart';
 import '../../widgets/highway_corridor_radar_widget.dart';
 import '../../widgets/route_restaurant_explorer_widget.dart';
+import '../../services/highway_restaurant_service.dart';
 
 class SearchRidesScreen extends StatefulWidget {
   const SearchRidesScreen({super.key});
@@ -1079,13 +1080,13 @@ class _SearchRidesScreenState extends State<SearchRidesScreen> {
                       ),
                       const SizedBox(width: 10),
 
-                      // 6. Highway Route Food Hubs & Dhabas (200 Real Eateries)
+                      // 6. Highway Route Food Hubs & Dhabas (600+ Real Maharashtra Eateries)
                       _buildFeatureHubCard(
                         key: const ValueKey('hub_restaurants_btn'),
                         icon: Icons.restaurant_menu_rounded,
                         color: const Color(0xFF059669),
                         title: 'Route Food Stops',
-                        subtitle: '200 Real Eateries',
+                        subtitle: '${HighwayRestaurantService.totalCount} Real Eateries',
                         onTap: () => showHighwayRestaurantModal(
                           context,
                           originCity: _originController.text,

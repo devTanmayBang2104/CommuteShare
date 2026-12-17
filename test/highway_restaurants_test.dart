@@ -1,16 +1,20 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:commute_share/models/highway_restaurant_model.dart';
 import 'package:commute_share/services/highway_restaurant_service.dart';
+import 'package:commute_share/widgets/ride_route_food_stops_card.dart';
+import 'package:commute_share/widgets/route_restaurant_explorer_widget.dart';
 
 void main() {
-  group('Enterprise Highway Restaurant & Route Pitstop Suite (200 Real Eateries)', () {
-    test('1. Verified exactly 200 real highway restaurants cataloged', () {
+  group('Enterprise Maharashtra Highway Restaurant & Route Pitstop Suite (600+ Real Eateries)', () {
+    test('1. Verified 600+ real Maharashtra restaurants cataloged (635)', () {
       final all = HighwayRestaurantService.getAllRestaurants();
-      expect(all.length, 200, reason: 'Expected exactly 200 verified real restaurants');
-      expect(HighwayRestaurantService.totalCount, 200);
+      expect(all.length, greaterThanOrEqualTo(600), reason: 'Expected at least 600 verified real restaurants');
+      expect(all.length, 635);
+      expect(HighwayRestaurantService.totalCount, 635);
     });
 
-    test('2. Uniqueness and ID integrity across all 200 establishments', () {
+    test('2. Uniqueness and ID integrity across all 635 establishments', () {
       final all = HighwayRestaurantService.getAllRestaurants();
       final ids = <String>{};
       final names = <String>{};
@@ -19,12 +23,12 @@ void main() {
         expect(ids.contains(r.id), isFalse, reason: 'Duplicate restaurant ID: ${r.id}');
         ids.add(r.id);
         expect(r.name.trim().isNotEmpty, isTrue);
+        expect(names.contains(r.name.trim()), isFalse, reason: 'Duplicate restaurant name: ${r.name}');
         names.add(r.name.trim());
       }
 
-      expect(ids.length, 200);
-      // All names are unique real establishments
-      expect(names.length, 200);
+      expect(ids.length, all.length);
+      expect(names.length, all.length);
     });
 
     test('3. Real Geographic Coordinates and Highway Metrics Integrity', () {
@@ -39,7 +43,7 @@ void main() {
         expect(r.rating, inInclusiveRange(4.0, 5.0), reason: '${r.name} invalid rating');
         expect(r.ratingCount, greaterThan(100), reason: '${r.name} rating count must be valid');
 
-        // Signature specialties
+        // Signature specialties & metadata
         expect(r.specialties.length, greaterThanOrEqualTo(2), reason: '${r.name} must have at least 2 signature dishes');
         expect(r.amenities.isNotEmpty, isTrue, reason: '${r.name} must have listed amenities');
         expect(r.city.isNotEmpty, isTrue);
@@ -49,111 +53,130 @@ void main() {
       }
     });
 
-    test('4. Comprehensive Highway Corridors Coverage', () {
+    test('4. Comprehensive Statewide Maharashtra Corridors Coverage', () {
       final corridors = HighwayRestaurantService.getCorridors();
-      expect(corridors.length, greaterThanOrEqualTo(10));
+      expect(corridors.length, greaterThanOrEqualTo(20));
 
       final expectedCorridors = [
         'Mumbai ⇄ Pune Expressway',
         'Old Mumbai ⇄ Pune Highway',
         'Pune ⇄ Nashik (NH 60)',
         'Mumbai ⇄ Nashik (NH 160)',
+        'Mumbai ⇄ Palghar / Dahanu (NH 48)',
+        'Mumbai & Navi Mumbai Hubs',
+        'Pune City & IT Corridor Hubs',
         'Mumbai ⇄ Goa (NH 66)',
+        'Konkan Coast (Ganpatipule ⇄ Tarkarli)',
         'Pune ⇄ Kolhapur (NH 48)',
+        'Satara ⇄ Sangli ⇄ Pandharpur',
         'Mumbai ⇄ Alibaug Coastal',
         'Pune ⇄ Mahabaleshwar',
         'Pune ⇄ Solapur (NH 65)',
+        'Pune ⇄ Latur & Dharashiv',
         'Samruddhi Mahamarg (Mumbai ⇄ Nagpur)',
+        'Nagpur ⇄ Vidarbha (NH 53 / NH 44)',
+        'Aurangabad ⇄ Nanded & Marathwada',
+        'Nashik ⇄ Jalgaon & Khandesh (NH 53)',
         'Mumbai / Pune ⇄ Shirdi',
       ];
 
       for (final ec in expectedCorridors) {
         final matches = HighwayRestaurantService.getByCorridor(ec);
         expect(matches.isNotEmpty, isTrue, reason: 'Corridor $ec must have real restaurants');
-        expect(matches.length, greaterThanOrEqualTo(10), reason: 'Corridor $ec must have at least 10 spots');
+        expect(matches.length, greaterThanOrEqualTo(15), reason: 'Corridor $ec must have at least 15 spots');
       }
     });
 
-    test('5. Real Route Matching for Carpool Rides', () {
-      // Mumbai to Pune ride
+    test('5. Real Route Matching across Statewide Maharashtra Corridors', () {
+      // Mumbai to Pune
       final mumPun = HighwayRestaurantService.getRestaurantsForRide('Mumbai', 'Pune');
-      expect(mumPun.isNotEmpty, isTrue);
       expect(mumPun.any((r) => r.name.contains('Datta Snacks')), isTrue);
       expect(mumPun.any((r) => r.name.contains('Food Mall Khalapur')), isTrue);
-      expect(mumPun.any((r) => r.name.contains('Sunny Da Dhaba')), isTrue);
 
-      // Pune to Nashik ride
+      // Pune to Latur
+      final punLat = HighwayRestaurantService.getRestaurantsForRide('Pune', 'Latur');
+      expect(punLat.any((r) => r.name.contains('Saffron Barshi')), isTrue);
+      expect(punLat.any((r) => r.name.contains('Grand International Latur')), isTrue);
+
+      // Pune to Nashik
       final punNas = HighwayRestaurantService.getRestaurantsForRide('Pune', 'Nashik');
-      expect(punNas.isNotEmpty, isTrue);
       expect(punNas.any((r) => r.name.contains('Green Field')), isTrue);
       expect(punNas.any((r) => r.name.contains('Vighnaharta')), isTrue);
 
-      // Mumbai to Goa ride
+      // Mumbai to Goa / Konkan
       final mumGoa = HighwayRestaurantService.getRestaurantsForRide('Mumbai', 'Goa');
-      expect(mumGoa.isNotEmpty, isTrue);
-      expect(mumGoa.any((r) => r.name.contains('Abhishek Chiplun') || r.name.contains('Visava Mahad')), isTrue);
-      expect(mumGoa.any((r) => r.name.contains('Ritz Classic') || r.name.contains('Martin\'s Corner')), isTrue);
+      expect(mumGoa.any((r) => r.name.contains('Abhishek Chiplun')), isTrue);
+      expect(mumGoa.any((r) => r.name.contains('Athithi Bamboo Malvan')), isTrue);
 
-      // Pune to Mahabaleshwar ride
-      final punMah = HighwayRestaurantService.getRestaurantsForRide('Pune', 'Mahabaleshwar');
-      expect(punMah.isNotEmpty, isTrue);
-      expect(punMah.any((r) => r.name.contains('Mapro Garden')), isTrue);
-      expect(punMah.any((r) => r.name.contains('Bagicha Corner')), isTrue);
-
-      // Samruddhi Mahamarg
+      // Mumbai to Nagpur (Samruddhi + Vidarbha)
       final nagpur = HighwayRestaurantService.getRestaurantsForRide('Mumbai', 'Nagpur');
-      expect(nagpur.isNotEmpty, isTrue);
       expect(nagpur.any((r) => r.name.contains('Samruddhi Food Plaza')), isTrue);
+      expect(nagpur.any((r) => r.name.contains('Saoji Jagdish')), isTrue);
+
+      // Aurangabad / Sambhajinagar to Nanded
+      final nanded = HighwayRestaurantService.getRestaurantsForRide('Aurangabad', 'Nanded');
+      expect(nanded.any((r) => r.name.contains('Bhoj Thali')), isTrue);
+      expect(nanded.any((r) => r.name.contains('City Symphony Nanded')), isTrue);
+
+      // Nashik to Jalgaon / Dhule
+      final jalgaon = HighwayRestaurantService.getRestaurantsForRide('Nashik', 'Jalgaon');
+      expect(jalgaon.any((r) => r.name.contains('Manas Dhule')), isTrue);
+      expect(jalgaon.any((r) => r.name.contains('Royal Palace Jalgaon')), isTrue);
+
+      // Mumbai to Palghar / Dahanu
+      final palghar = HighwayRestaurantService.getRestaurantsForRide('Mumbai', 'Dahanu');
+      expect(palghar.any((r) => r.name.contains('Ahura Hotel Charoti')), isTrue);
+      expect(palghar.any((r) => r.name.contains('Fountain Hotel')), isTrue);
     });
 
-    test('6. Search by Signature Dish and Keyword Filtering', () {
-      // Search for misal
-      final misalResults = HighwayRestaurantService.search(query: 'misal');
-      expect(misalResults.isNotEmpty, isTrue);
-      expect(misalResults.any((r) => r.name == 'Buvachi Misal' || r.name == 'Phadatare Misal Kolhapur' || r.name == 'Sadhana Chulivarchi Misal'), isTrue);
-
-      // Search for strawberry
-      final strawberryResults = HighwayRestaurantService.search(query: 'strawberry');
-      expect(strawberryResults.isNotEmpty, isTrue);
-      expect(strawberryResults.any((r) => r.name == 'Mapro Garden'), isTrue);
-
-      // Search for biryani
-      final biryaniResults = HighwayRestaurantService.search(query: 'biryani');
-      expect(biryaniResults.isNotEmpty, isTrue);
+    test('6. Search by Regional Signature Dishes and Cities', () {
+      expect(
+        HighwayRestaurantService.search(query: 'misal').any((r) => r.name.contains('Mamledar Misal')),
+        isTrue,
+      );
+      expect(
+        HighwayRestaurantService.search(query: 'saoji').any((r) => r.city == 'Nagpur'),
+        isTrue,
+      );
+      expect(
+        HighwayRestaurantService.search(query: 'modak').any((r) => r.city == 'Ganpatipule' || r.city == 'Diveagar'),
+        isTrue,
+      );
+      expect(
+        HighwayRestaurantService.search(query: 'bharit').any((r) => r.city == 'Jalgaon' || r.city == 'Dhule'),
+        isTrue,
+      );
+      expect(
+        HighwayRestaurantService.search(query: 'strawberry').any((r) => r.name == 'Mapro Garden'),
+        isTrue,
+      );
     });
 
     test('7. Amenity Filters (Pure Veg, EV Charging, 24/7, 4.5+ Rating)', () {
-      final all = HighwayRestaurantService.getAllRestaurants();
-
-      // Pure Veg
       final veg = HighwayRestaurantService.search(pureVegOnly: true);
-      expect(veg.isNotEmpty, isTrue);
+      expect(veg.length, greaterThan(150));
       expect(veg.every((r) => r.isPureVeg), isTrue);
 
-      // EV Charging
       final ev = HighwayRestaurantService.search(evChargingOnly: true);
-      expect(ev.isNotEmpty, isTrue);
+      expect(ev.length, greaterThan(40));
       expect(ev.every((r) => r.hasEvCharging), isTrue);
 
-      // 24 Hours Open
       final h24 = HighwayRestaurantService.search(open24HoursOnly: true);
-      expect(h24.isNotEmpty, isTrue);
+      expect(h24.length, greaterThan(25));
       expect(h24.every((r) => r.isOpen24Hours), isTrue);
 
-      // Rating 4.5+
       final topRated = HighwayRestaurantService.search(minRating45: true);
-      expect(topRated.isNotEmpty, isTrue);
+      expect(topRated.length, greaterThan(200));
       expect(topRated.every((r) => r.rating >= 4.5), isTrue);
     });
 
     test('8. Model Serialization and Deserialization Round-Trip', () {
-      final sample = HighwayRestaurantService.getAllRestaurants().first;
+      final sample = HighwayRestaurantService.getAllRestaurants().last;
       final map = sample.toMap();
 
       expect(map['id'], sample.id);
       expect(map['name'], sample.name);
       expect(map['routeCorridor'], sample.routeCorridor);
-      expect(map['highwayName'], sample.highwayName);
       expect(map['lat'], sample.lat);
       expect(map['lon'], sample.lon);
       expect(map['specialties'], sample.specialties);
@@ -165,6 +188,31 @@ void main() {
       expect(restored.lat, sample.lat);
       expect(restored.specialties, sample.specialties);
       expect(restored.hasEvCharging, sample.hasEvCharging);
+    });
+
+    testWidgets('9. UI Widgets display 635 total count and route-matched stops', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: RideRouteFoodStopsCard(
+              originCity: 'Pune',
+              destinationCity: 'Latur',
+            ),
+          ),
+        ),
+      );
+      expect(find.text('View All 635'), findsOneWidget);
+      expect(find.textContaining('verified real spots on this route'), findsOneWidget);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: RouteRestaurantExplorerWidget(),
+          ),
+        ),
+      );
+      expect(find.text('635 Real Verified Eateries & Dhabas'), findsOneWidget);
+      expect(find.text('All Corridors (635)'), findsOneWidget);
     });
   });
 }

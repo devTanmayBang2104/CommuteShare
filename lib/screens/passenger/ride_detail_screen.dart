@@ -597,7 +597,7 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Highway Pitstops & Food Stops along this Route (200 Real Eateries)
+            // Highway Pitstops & Food Stops along this Route (635 Real Maharashtra Eateries)
             RideRouteFoodStopsCard(
               originCity: ride.originCity,
               destinationCity: ride.destinationCity,
