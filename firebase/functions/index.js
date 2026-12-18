@@ -1,13 +1,12 @@
 /**
- * Firebase Cloud Functions for server-side authoritative boarding OTP
- * verification and atomic seat booking.
- *
- * Reads private OTP digests from `bookings/{bookingId}/private/boarding`
- * (never readable by drivers), enforces server-side 3-attempt lockout,
- * and uses constant-time digest comparison.
+ * Firebase Cloud Functions for server-authoritative CommuteShare workflows:
+ *  - createBookingAtomic: atomically decrements seats, computes exact fare,
+ *    creates the booking without OTP hashes, and writes private OTP digest.
+ *  - verifyBoardingOtp: verifies 4-digit PIN on server with 3-attempt lockout.
+ *  - reissueBoardingOtp: lets the passenger unlock & rotate a fresh PIN after failures.
  *
  * Deploy with:
- *   cd firebase/functions && npm install && firebase deploy --only functions
+ *   cd firebase/functions && npm install && cd ../.. && firebase deploy --only functions,firestore:rules
  */
 const crypto = require('crypto');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
@@ -44,9 +43,107 @@ function constantTimeHexEquals(a, b) {
 }
 
 /**
+ * Atomic server-side booking & seat decrement callable.
+ * Computes exact fare (`pricePerSeat * seatsBooked`), decrements `availableSeats`,
+ * generates the CSPRNG 4-digit OTP server-side, and stores its digest exclusively
+ * in `bookings/{bookingId}/private/boarding`.
+ */
+exports.createBookingAtomic = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Authentication required.');
+  }
+
+  const rideId = String(request.data?.rideId || '').trim();
+  const seatsBooked = Number(request.data?.seatsBooked || 1);
+  if (!rideId || !Number.isInteger(seatsBooked) || seatsBooked <= 0) {
+    throw new HttpsError('invalid-argument', 'Valid rideId and positive seatsBooked required.');
+  }
+
+  const db = admin.firestore();
+  const rideRef = db.collection('rides').doc(rideId);
+  const requestedBookingId = String(request.data?.bookingId || '').trim();
+  const bookingId = requestedBookingId || db.collection('bookings').doc().id;
+  const bookingRef = db.collection('bookings').doc(bookingId);
+  const secretRef = bookingRef.collection('private').doc('boarding');
+  const otp = String(crypto.randomInt(1000, 10000));
+  const serverSecret = process.env.OTP_HMAC_SECRET || '';
+  const nowIso = new Date().toISOString();
+
+  const result = await db.runTransaction(async (tx) => {
+    const existingBookingSnap = await tx.get(bookingRef);
+    if (existingBookingSnap.exists) {
+      const existing = existingBookingSnap.data();
+      if (existing.passengerId === request.auth.uid) {
+        return {
+          bookingId,
+          totalPrice: Number(existing.totalPrice || 0),
+          status: existing.status || 'confirmed',
+          idempotentReplay: true,
+        };
+      }
+      throw new HttpsError('already-exists', 'Booking ID already exists.');
+    }
+
+    const rideSnap = await tx.get(rideRef);
+    if (!rideSnap.exists) {
+      throw new HttpsError('not-found', 'Ride not found.');
+    }
+    const ride = rideSnap.data();
+    if (ride.driverId === request.auth.uid) {
+      throw new HttpsError('failed-precondition', 'Drivers cannot book their own ride.');
+    }
+    if (ride.status !== 'scheduled' || Number(ride.availableSeats || 0) < seatsBooked) {
+      throw new HttpsError('failed-precondition', 'Insufficient seats remaining on ride.');
+    }
+
+    const exactTotalPrice = Math.round(Number(ride.pricePerSeat || 0) * seatsBooked * 100) / 100;
+    const nextAvailableSeats = Number(ride.availableSeats) - seatsBooked;
+
+    tx.update(rideRef, {
+      availableSeats: nextAvailableSeats,
+      updatedAt: nowIso,
+    });
+    tx.set(bookingRef, {
+      bookingId,
+      rideId,
+      driverId: ride.driverId,
+      passengerId: request.auth.uid,
+      passengerName: String(request.data?.passengerName || 'Passenger'),
+      passengerPhone: String(request.data?.passengerPhone || ''),
+      driverName: ride.driverName || 'Driver',
+      originCity: ride.originCity || '',
+      destinationCity: ride.destinationCity || '',
+      departureTime: ride.departureTime || nowIso,
+      seatsBooked,
+      totalPrice: exactTotalPrice,
+      status: 'confirmed',
+      bookedAt: nowIso,
+    });
+    tx.set(secretRef, {
+      passengerId: request.auth.uid,
+      otpHmac: hmacOtp(bookingId, otp, serverSecret),
+      otpHash: hashOtp(bookingId, otp),
+      otpAttempts: 0,
+      otpLocked: false,
+      createdAt: nowIso,
+    });
+
+    return {
+      bookingId,
+      otp,
+      totalPrice: exactTotalPrice,
+      seatsRemaining: nextAvailableSeats,
+      status: 'confirmed',
+    };
+  });
+
+  return result;
+});
+
+/**
  * Authoritative server-side OTP verification callable.
- * Neither plaintext OTP nor otpHash is readable by drivers in Firestore;
- * only this Cloud Function inspects `bookings/{bookingId}/private/boarding`.
+ * Drivers cannot read `bookings/{bookingId}/private/boarding`; verification and
+ * 3-attempt lockout happen atomically inside this transaction.
  */
 exports.verifyBoardingOtp = onCall(async (request) => {
   if (!request.auth) {
@@ -83,13 +180,16 @@ exports.verifyBoardingOtp = onCall(async (request) => {
     if (booking.status === 'in_progress' || booking.status === 'boarded') {
       return { verified: true, alreadyBoarded: true };
     }
+    if (booking.status !== 'confirmed') {
+      throw new HttpsError('failed-precondition', 'Booking is not in confirmed state.');
+    }
 
     const secretData = secretSnap.exists ? secretSnap.data() : {};
     const attempts = Number(secretData.otpAttempts ?? booking.otpAttempts ?? 0);
     if (attempts >= MAX_OTP_ATTEMPTS) {
       throw new HttpsError(
         'resource-exhausted',
-        'Maximum OTP attempts reached on server. Re-issue boarding PIN.'
+        'Maximum OTP attempts reached on server. Passenger must re-issue boarding PIN.'
       );
     }
 
@@ -142,69 +242,58 @@ exports.verifyBoardingOtp = onCall(async (request) => {
 });
 
 /**
- * Atomic server-side booking & seat decrement callable.
- * Generates the CSPRNG 4-digit OTP + server-salted HMAC digest inside the transaction
- * so only the passenger receives the OTP and the driver never sees OTP hashes.
+ * Allows the authenticated passenger of a confirmed booking to rotate/re-issue
+ * a fresh 4-digit boarding PIN and clear any server-side lockout counter.
  */
-exports.createBookingAtomic = onCall(async (request) => {
+exports.reissueBoardingOtp = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Authentication required.');
   }
 
-  const rideId = String(request.data?.rideId || '').trim();
-  const seatsBooked = Number(request.data?.seatsBooked || 1);
-  if (!rideId || !Number.isInteger(seatsBooked) || seatsBooked <= 0) {
-    throw new HttpsError('invalid-argument', 'Valid rideId and positive seatsBooked required.');
+  const bookingId = String(request.data?.bookingId || '').trim();
+  if (!bookingId) {
+    throw new HttpsError('invalid-argument', 'bookingId is required.');
   }
 
   const db = admin.firestore();
-  const rideRef = db.collection('rides').doc(rideId);
-  const bookingId = db.collection('bookings').doc().id;
   const bookingRef = db.collection('bookings').doc(bookingId);
   const secretRef = bookingRef.collection('private').doc('boarding');
-  const otp = String(crypto.randomInt(1000, 10000));
   const serverSecret = process.env.OTP_HMAC_SECRET || '';
-  const nowIso = new Date().toISOString();
+  const newOtp = String(crypto.randomInt(1000, 10000));
 
   await db.runTransaction(async (tx) => {
-    const rideSnap = await tx.get(rideRef);
-    if (!rideSnap.exists) {
-      throw new HttpsError('not-found', 'Ride not found.');
-    }
-    const ride = rideSnap.data();
-    if (ride.status !== 'scheduled' || Number(ride.availableSeats || 0) < seatsBooked) {
-      throw new HttpsError('failed-precondition', 'Insufficient seats remaining on ride.');
+    const snap = await tx.get(bookingRef);
+    if (!snap.exists) {
+      throw new HttpsError('not-found', 'Booking not found.');
     }
 
-    const totalPrice = Number(ride.pricePerSeat || 0) * seatsBooked;
-    tx.update(rideRef, {
-      availableSeats: ride.availableSeats - seatsBooked,
-    });
-    tx.set(bookingRef, {
-      bookingId,
-      rideId,
-      driverId: ride.driverId,
-      passengerId: request.auth.uid,
-      passengerName: String(request.data?.passengerName || 'Passenger'),
-      passengerPhone: String(request.data?.passengerPhone || ''),
-      driverName: ride.driverName || 'Driver',
-      originCity: ride.originCity || '',
-      destinationCity: ride.destinationCity || '',
-      departureTime: ride.departureTime || nowIso,
-      seatsBooked,
-      totalPrice,
-      status: 'confirmed',
-      bookedAt: nowIso,
-    });
-    tx.set(secretRef, {
-      passengerId: request.auth.uid,
-      otpHmac: hmacOtp(bookingId, otp, serverSecret),
-      otpHash: hashOtp(bookingId, otp),
-      otpAttempts: 0,
-      otpLocked: false,
-      createdAt: nowIso,
-    });
+    const booking = snap.data();
+    if (booking.passengerId !== request.auth.uid) {
+      throw new HttpsError(
+        'permission-denied',
+        'Only the booking passenger can re-issue the boarding PIN.'
+      );
+    }
+    if (booking.status !== 'confirmed') {
+      throw new HttpsError(
+        'failed-precondition',
+        'Boarding PIN can only be re-issued for confirmed bookings.'
+      );
+    }
+
+    tx.set(
+      secretRef,
+      {
+        passengerId: request.auth.uid,
+        otpHmac: hmacOtp(bookingId, newOtp, serverSecret),
+        otpHash: hashOtp(bookingId, newOtp),
+        otpAttempts: 0,
+        otpLocked: false,
+        reissuedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
   });
 
-  return { bookingId, otp };
+  return { bookingId, otp: newOtp };
 });

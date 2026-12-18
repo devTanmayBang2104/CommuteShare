@@ -47,6 +47,7 @@ class BookingProvider with ChangeNotifier {
   List<BookingModel> get userBookings => _userBookings;
   List<BookingModel> get driverBookings => _driverBookings;
   bool get isLoading => _isLoading;
+  bool get usesServerAtomicBooking => _bookingService.usesServerAtomicBooking;
 
   /// Get cached bookings for a specific ride
   List<BookingModel> getBookingsForRide(String rideId) => _rideBookings[rideId] ?? [];
@@ -64,7 +65,12 @@ class BookingProvider with ChangeNotifier {
     }
   }
 
-  Future<bool> createBooking(BookingModel booking, {String? idempotencyKey}) async {
+  /// Creates a booking atomically (via `createBookingAtomic` Cloud Function when online)
+  /// and returns the confirmed [BookingModel] including server-issued OTP & exact fare.
+  Future<BookingModel?> createBookingAtomic(
+    BookingModel booking, {
+    String? idempotencyKey,
+  }) async {
     _isLoading = true;
     notifyListeners();
     try {
@@ -79,11 +85,33 @@ class BookingProvider with ChangeNotifier {
       _rebuildCaches();
       _isLoading = false;
       notifyListeners();
-      return true;
+      return created;
     } catch (_) {
       _isLoading = false;
       notifyListeners();
-      return false;
+      return null;
+    }
+  }
+
+  Future<bool> createBooking(BookingModel booking, {String? idempotencyKey}) async {
+    return (await createBookingAtomic(booking, idempotencyKey: idempotencyKey)) != null;
+  }
+
+  /// Re-issues a fresh 4-digit boarding PIN for a passenger and clears any lockout.
+  Future<String?> reissueBoardingOtp(String bookingId, String passengerId) async {
+    try {
+      final newOtp = await _bookingService.reissueBoardingOtp(bookingId, passengerId);
+      for (final list in [_allBookings, _userBookings]) {
+        final idx = list.indexWhere((b) => b.bookingId == bookingId);
+        if (idx != -1) {
+          list[idx] = list[idx].copyWith(otp: newOtp);
+        }
+      }
+      _rebuildCaches();
+      notifyListeners();
+      return newOtp;
+    } catch (_) {
+      return null;
     }
   }
 

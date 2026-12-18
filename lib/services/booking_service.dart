@@ -6,7 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/platform_storage.dart';
 import '../models/booking_model.dart';
-import '../models/ride_model.dart';
 import '../core/system_design.dart';
 
 class OtpLockedException implements Exception {
@@ -238,47 +237,53 @@ class BookingService {
     return List<BookingModel>.from(_localBookings);
   }
 
-  Map<String, dynamic> _bookingToFirestoreRest(
-    BookingModel b, {
-    bool storePlainOtp = false,
-    bool storeOtpHash = false,
-  }) {
-    final fields = <String, dynamic>{
-      'bookingId': {'stringValue': b.bookingId},
-      'rideId': {'stringValue': b.rideId},
-      'driverId': {'stringValue': b.driverId},
-      'passengerId': {'stringValue': b.passengerId},
-      'passengerName': {'stringValue': b.passengerName},
-      'passengerPhone': {'stringValue': b.passengerPhone},
-      'driverName': {'stringValue': b.driverName},
-      'originCity': {'stringValue': b.originCity},
-      'destinationCity': {'stringValue': b.destinationCity},
-      'departureTime': {'stringValue': b.departureTime.toIso8601String()},
-      'seatsBooked': {'integerValue': b.seatsBooked.toString()},
-      'totalPrice': {'doubleValue': b.totalPrice},
-      'status': {'stringValue': b.status},
-      'bookedAt': {'stringValue': b.bookedAt.toIso8601String()},
-    };
-    if (storeOtpHash && b.otpHash.isNotEmpty) {
-      fields['otpHash'] = {'stringValue': b.otpHash};
-    }
-    if (storePlainOtp && b.otp != '****') {
-      fields['otp'] = {'stringValue': b.otp};
-    }
-    if (b.rating != null) {
-      fields['rating'] = {'doubleValue': b.rating};
-    }
-    return {'fields': fields};
-  }
+  bool get usesServerAtomicBooking => _enableRemoteRest || firestore != null;
 
-  Map<String, dynamic> _privateOtpSecretRestDoc(BookingModel b) {
-    return {
-      'fields': {
-        'passengerId': {'stringValue': b.passengerId},
-        'otpHash': {'stringValue': b.otpHash},
-        'createdAt': {'stringValue': b.bookedAt.toIso8601String()},
+  Future<BookingModel> _callCreateBookingAtomic(BookingModel draft) async {
+    final url = '${FirebaseConfig.cloudFunctionUrl('createBookingAtomic')}?key=$_apiKey';
+    final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+    final body = jsonEncode({
+      'data': {
+        'bookingId': draft.bookingId,
+        'rideId': draft.rideId,
+        'seatsBooked': draft.seatsBooked,
+        'passengerName': draft.passengerName,
+        'passengerPhone': draft.passengerPhone,
       }
-    };
+    });
+    final resp = await _httpClient.post(
+      Uri.parse(url),
+      headers: headers,
+      body: body,
+    );
+    if (resp.statusCode >= 400) {
+      throw FirestoreHttpException(
+        statusCode: resp.statusCode,
+        body: resp.body,
+        operation: 'createBookingAtomic',
+      );
+    }
+    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+    final result = (decoded['result'] as Map<String, dynamic>?) ?? decoded;
+    final serverBookingId = (result['bookingId'] as String?)?.isNotEmpty == true
+        ? result['bookingId'] as String
+        : draft.bookingId;
+    final serverOtp = (result['otp'] as String?)?.isNotEmpty == true
+        ? result['otp'] as String
+        : draft.otp;
+    final serverTotal = result['totalPrice'] is num
+        ? (result['totalPrice'] as num).toDouble()
+        : draft.totalPrice;
+    final serverStatus = (result['status'] as String?)?.isNotEmpty == true
+        ? result['status'] as String
+        : draft.status;
+
+    return draft.copyWith(
+      bookingId: serverBookingId,
+      otp: serverOtp,
+      totalPrice: serverTotal,
+      status: serverStatus,
+    );
   }
 
   BookingModel? _firestoreDocToBooking(
@@ -355,80 +360,14 @@ class BookingService {
   }
 
   Future<BookingModel> _createBookingInternal(BookingModel booking) async {
-    final db = firestore;
-    if (db != null) {
-      // Atomic Firestore Transaction: verify & decrement seats + write booking doc
-      await db.runTransaction((tx) async {
-        final rideRef = db.collection('rides').doc(booking.rideId);
-        final rideSnap = await tx.get(rideRef);
-        if (rideSnap.exists && rideSnap.data() != null) {
-          final ride = RideModel.fromMap(rideSnap.data()!, docId: rideSnap.id);
-          if (ride.status != 'scheduled' || ride.availableSeats < booking.seatsBooked) {
-            throw StateError('Insufficient seats remaining on ride ${booking.rideId}');
-          }
-          tx.update(rideRef, {
-            'availableSeats': ride.availableSeats - booking.seatsBooked,
-          });
-        }
-        tx.set(
-          db.collection('bookings').doc(booking.bookingId),
-          booking.toMap(includePlainOtp: false, includeOtpHash: false),
-        );
-        if (booking.otpHash.isNotEmpty) {
-          tx.set(
-            db
-                .collection('bookings')
-                .doc(booking.bookingId)
-                .collection('private')
-                .doc('boarding'),
-            {
-              'passengerId': booking.passengerId,
-              'otpHash': booking.otpHash,
-              'createdAt': booking.bookedAt.toIso8601String(),
-            },
-          );
-        }
-      });
-    } else if (_enableRemoteRest) {
+    var effectiveBooking = booking;
+    if (usesServerAtomicBooking) {
       try {
-        await firestoreCircuitBreaker.execute(() async {
-          final url = '$_baseUrl/${booking.bookingId}?key=$_apiKey';
-          final headers = await FirebaseConfig.authHeaders(firebaseAuth);
-          final body = jsonEncode(
-            _bookingToFirestoreRest(booking, storePlainOtp: false, storeOtpHash: false),
-          );
-          final resp = await _httpClient.patch(
-            Uri.parse(url),
-            headers: headers,
-            body: body,
-          );
-          if (resp.statusCode >= 400 && resp.statusCode < 500) {
-            throw FirestoreHttpException(
-              statusCode: resp.statusCode,
-              body: resp.body,
-              operation: 'createBooking',
-            );
-          }
-          if (resp.statusCode >= 500) {
-            throw FirestoreHttpException(
-              statusCode: resp.statusCode,
-              body: resp.body,
-              operation: 'createBooking',
-            );
-          }
-          // Store passenger-only OTP verification digest in isolated private subcollection
-          if (booking.otpHash.isNotEmpty) {
-            final secretUrl =
-                '$_baseUrl/${booking.bookingId}/private/boarding?key=$_apiKey';
-            await _httpClient.patch(
-              Uri.parse(secretUrl),
-              headers: headers,
-              body: jsonEncode(_privateOtpSecretRestDoc(booking)),
-            );
-          }
-        });
+        effectiveBooking = await firestoreCircuitBreaker.execute(
+          () => _callCreateBookingAtomic(booking),
+        );
       } on FirestoreHttpException catch (e) {
-        if (e.isClientError) rethrow; // Do NOT mask 4xx (e.g. 403/400/409) as local success!
+        if (e.isClientError) rethrow; // Do NOT mask 4xx (403/400/409/412) as local success!
         await OfflineOutboxQueue().enqueue(
           type: 'create_booking',
           payload: booking.toMap(),
@@ -442,9 +381,9 @@ class BookingService {
       }
     }
 
-    _upsertLocalBooking(booking, preserveLocalOtp: true);
+    _upsertLocalBooking(effectiveBooking, preserveLocalOtp: true);
     _persistBookingsToStorage();
-    return booking;
+    return effectiveBooking;
   }
 
   /// Verifies booking OTP locally against its [otpHash] with brute-force lockout protection
@@ -537,6 +476,48 @@ class BookingService {
     }
 
     return verifyBookingOtp(booking, trimmed);
+  }
+
+  /// Rotates/re-issues a fresh 4-digit boarding PIN for [bookingId] on behalf of
+  /// [passengerId] and resets any OTP brute-force lockout.
+  Future<String> reissueBoardingOtp(String bookingId, String passengerId) async {
+    final idx = _localBookings.indexWhere((b) => b.bookingId == bookingId);
+    if (idx != -1 && _localBookings[idx].passengerId != passengerId) {
+      throw StateError('Only the booking passenger can re-issue the boarding PIN.');
+    }
+
+    late final String newOtp;
+    if (usesServerAtomicBooking) {
+      final url = '${FirebaseConfig.cloudFunctionUrl('reissueBoardingOtp')}?key=$_apiKey';
+      final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+      final resp = await _httpClient.post(
+        Uri.parse(url),
+        headers: headers,
+        body: jsonEncode({
+          'data': {'bookingId': bookingId}
+        }),
+      );
+      if (resp.statusCode >= 400) {
+        throw FirestoreHttpException(
+          statusCode: resp.statusCode,
+          body: resp.body,
+          operation: 'reissueBoardingOtp',
+        );
+      }
+      final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+      final result = (decoded['result'] as Map<String, dynamic>?) ?? decoded;
+      final serverOtp = result['otp']?.toString() ?? '';
+      newOtp = serverOtp.length == 4 ? serverOtp : OtpCrypto.generateSecureOtp();
+    } else {
+      newOtp = OtpCrypto.generateSecureOtp();
+    }
+
+    otpGuard.recordSuccess(bookingId);
+    if (idx != -1) {
+      _localBookings[idx] = _localBookings[idx].copyWith(otp: newOtp);
+      _persistBookingsToStorage();
+    }
+    return newOtp;
   }
 
   /// Scoped passenger query (only fetches bookings belonging to [passengerId]).
@@ -805,21 +786,11 @@ class BookingService {
       switch (mutation.type) {
         case 'create_booking':
           final booking = BookingModel.fromMap(mutation.payload);
-          if (firestore != null) {
-            await firestore!
-                .collection('bookings')
-                .doc(booking.bookingId)
-                .set(booking.toMap(includePlainOtp: false, includeOtpHash: false));
-            return true;
-          }
-          if (!_enableRemoteRest) return true;
-          final headers = await FirebaseConfig.authHeaders(firebaseAuth);
-          final resp = await _httpClient.patch(
-            Uri.parse('$_baseUrl/${booking.bookingId}?key=$_apiKey'),
-            headers: headers,
-            body: jsonEncode(_bookingToFirestoreRest(booking, storePlainOtp: false)),
-          );
-          return resp.statusCode >= 200 && resp.statusCode < 300;
+          if (!usesServerAtomicBooking) return true;
+          final confirmed = await _callCreateBookingAtomic(booking);
+          _upsertLocalBooking(confirmed, preserveLocalOtp: true);
+          _persistBookingsToStorage();
+          return true;
         case 'cancel_booking':
         case 'update_booking_status':
           final bookingId = mutation.payload['bookingId'] as String?;

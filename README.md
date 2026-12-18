@@ -31,8 +31,10 @@ CommuteShare wires client-side resilience and concurrency primitives directly in
 
 ### 5. Availability & Boarding Security: Token Bucket Rate Limiter & Server-Verified OTP
 - **Enforced Rate Limiting:** `RideService.searchRides` enforces `searchRateLimiter.tryAcquire()`, throwing `RateLimitExceededException` when burst quota (`15` requests) is exceeded and surfacing the error in `SearchRidesScreen`.
-- **Isolated Boarding OTP & Server-Side Verification:** `BookingModel` generates CSPRNG 4-digit PINs via `Random.secure()`, hashes them with `package:crypto` (`OtpCrypto.hashBookingOtp`), and omits both plaintext `otp` and `otpHash` from shared driver-readable `bookings/{bookingId}` Firestore documents. Digests are written to an isolated passenger-only subcollection (`bookings/{bookingId}/private/boarding`), and remote verification runs via the [`verifyBoardingOtp`](firebase/functions/index.js) Cloud Function with server-side 3-attempt lockout and constant-time comparison (with local `OtpBruteForceGuard` fallback only for offline unit tests).
-- **Tightened Firestore Security Rules:** [firestore.rules](firestore.rules) enforces participant-only reads on `chats`, `resource.data.userId` ownership checks on `sos_alerts`, cross-checked `driverId`/price/seat bounds on booking creation, field-restricted booking updates, and strict denial of driver reads to `bookings/{bookingId}/private/**`.
+- **Server-Authoritative Booking & OTP Lifecycle:**
+  - Remote bookings invoke [`createBookingAtomic`](firebase/functions/index.js) Cloud Function, which computes exact fare (`pricePerSeat * seatsBooked`), decrements `availableSeats` atomically, generates the CSPRNG 4-digit OTP on the server, and stores its digest solely inside `bookings/{bookingId}/private/boarding`.
+  - Drivers verify OTPs via [`verifyBoardingOtp`](firebase/functions/index.js) with server-side 3-attempt lockout and constant-time comparison; passengers can rotate locked/confirmed PINs via [`reissueBoardingOtp`](firebase/functions/index.js).
+- **Tightened Firestore Security Rules:** [firestore.rules](firestore.rules) denies client-side `bookings.create` and non-driver `rides.update` (preventing seat-griefing or price spoofing), isolates `bookings/{bookingId}/private/**` from drivers, scopes `chats` to sender/receiver, and uses `resource.data.userId` checks on `sos_alerts`. See [firebase/functions/test/firestore.rules.test.js](firebase/functions/test/firestore.rules.test.js) for Emulator rules tests.
 
 ---
 
@@ -79,13 +81,22 @@ CommuteShare wires client-side resilience and concurrency primitives directly in
    flutter run -d chrome --dart-define=FIREBASE_API_KEY=your_api_key
    ```
 
-3. **Run static analysis and tests:**
+3. **Deploy Firebase Cloud Functions & Firestore Rules (Requires Firebase Blaze Plan):**
+   ```bash
+   cd firebase/functions && npm install && cd ../..
+   firebase functions:secrets:set OTP_HMAC_SECRET   # optional HMAC key
+   firebase deploy --only functions,firestore:rules
+   ```
+
+4. **Run static analysis, Flutter tests, & Emulator Rules tests:**
    ```bash
    flutter analyze --no-fatal-infos
    flutter test
+   # Optional (with Firebase Local Emulator running):
+   cd firebase/functions && npm run test:rules
    ```
 
-4. **Optional E2E Selenium Smoke Suite (for built web target):**
+5. **Optional E2E Selenium Smoke Suite (for built web target):**
    ```bash
    python test/selenium/test_selenium_suite.py
    ```

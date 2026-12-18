@@ -90,10 +90,9 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
 
     setState(() => _isBooking = true);
 
-    final randomOtp = OtpCrypto.generateSecureOtp();
     final idempotencyKey = IdempotencyManager.generateKey();
 
-    final booking = BookingModel(
+    final draftBooking = BookingModel(
       bookingId: const Uuid().v4(),
       rideId: ride.rideId,
       driverId: ride.driverId,
@@ -108,16 +107,25 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
       totalPrice: _seatsToBook * ride.pricePerSeat,
       status: 'confirmed',
       bookedAt: DateTime.now(),
-      otp: randomOtp,
     );
 
-    final bookingOk = await context
+    final confirmedBooking = await context
         .read<BookingProvider>()
-        .createBooking(booking, idempotencyKey: idempotencyKey);
+        .createBookingAtomic(draftBooking, idempotencyKey: idempotencyKey);
     if (!mounted) return;
-    final seatOk = bookingOk
-        ? await context.read<RideProvider>().bookSeats(ride.rideId, _seatsToBook)
-        : false;
+
+    final bookingOk = confirmedBooking != null;
+    bool seatOk = false;
+    if (bookingOk) {
+      if (bookingProvider.usesServerAtomicBooking) {
+        // Seats were decremented server-side inside `createBookingAtomic`.
+        await context.read<RideProvider>().loadRides();
+        seatOk = true;
+      } else {
+        seatOk = await context.read<RideProvider>().bookSeats(ride.rideId, _seatsToBook);
+      }
+    }
+    if (!mounted) return;
 
     setState(() => _isBooking = false);
 
@@ -131,7 +139,9 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
       return;
     }
 
-    if (mounted && bookingOk && seatOk) {
+    if (mounted && confirmedBooking != null && seatOk) {
+      final issuedOtp = confirmedBooking.otp;
+      final confirmedTotal = confirmedBooking.totalPrice;
       showDialog(
         context: context,
         barrierDismissible: false,
@@ -185,7 +195,7 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            randomOtp,
+                            issuedOtp,
                             style: const TextStyle(
                               fontSize: 26,
                               fontWeight: FontWeight.w900,
@@ -217,7 +227,7 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                   children: [
                     const Text('Total Fuel Contribution:', style: TextStyle(fontWeight: FontWeight.w600)),
                     Text(
-                      '₹${(_seatsToBook * ride.pricePerSeat).toStringAsFixed(0)}',
+                      '₹${confirmedTotal.toStringAsFixed(0)}',
                       style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: AppTheme.primaryDark),
                     ),
                   ],

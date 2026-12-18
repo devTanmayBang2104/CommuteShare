@@ -14,48 +14,31 @@ service cloud.firestore {
       allow read, write: if isOwner(userId);
     }
 
-    // Rides: readable by signed-in users; mutable only by the owning driver,
-    // or strictly for monotonic seat-count decrements on scheduled rides during booking.
+    // Rides: readable by signed-in users. Only the owning driver may create, update,
+    // or delete their ride. Seat decrements during booking MUST run through the
+    // `createBookingAtomic` Cloud Function (Admin SDK) to prevent seat-griefing.
     match /rides/{rideId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn()
         && request.resource.data.driverId == request.auth.uid
+        && request.resource.data.pricePerSeat > 0
+        && request.resource.data.totalSeats > 0
         && request.resource.data.availableSeats >= 0
         && request.resource.data.availableSeats <= request.resource.data.totalSeats;
-      allow update: if isSignedIn() && (
-        resource.data.driverId == request.auth.uid
-        || (
-          resource.data.status == 'scheduled'
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['availableSeats', 'bookedSeatNumbers', 'updatedAt'])
-          && request.resource.data.availableSeats < resource.data.availableSeats
-          && request.resource.data.availableSeats >= 0
-        )
-      );
+      allow update: if isSignedIn() && resource.data.driverId == request.auth.uid;
       allow delete: if isSignedIn() && resource.data.driverId == request.auth.uid;
     }
 
-    // Bookings: readable only by passenger or driver. Neither plaintext OTP nor otpHash
-    // is stored on the shared booking document so drivers cannot run offline PIN attacks.
+    // Bookings: readable only by passenger or driver.
+    // Booking creation MUST go through `createBookingAtomic` Cloud Function so
+    // exact pricing, seat decrements, and server-side OTP secrets are enforced atomically.
     match /bookings/{bookingId} {
       allow read: if isSignedIn() && (
         resource.data.passengerId == request.auth.uid
         || resource.data.driverId == request.auth.uid
       );
 
-      allow create: if isSignedIn()
-        && request.resource.data.passengerId == request.auth.uid
-        && request.resource.data.status == 'confirmed'
-        && request.resource.data.seatsBooked >= 1
-        && !request.resource.data.keys().hasAny(['otp', 'boardingOtp', 'otpHash'])
-        && exists(/databases/$(database)/documents/rides/$(request.resource.data.rideId))
-        && get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.status == 'scheduled'
-        && request.resource.data.driverId ==
-            get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.driverId
-        && request.resource.data.seatsBooked <=
-            get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.availableSeats
-        && request.resource.data.totalPrice >=
-            get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.pricePerSeat * request.resource.data.seatsBooked * 0.5;
+      allow create: if false;
 
       allow update: if isSignedIn() && (
         // Passenger may only cancel an active confirmed booking, or rate a completed trip.
@@ -77,7 +60,7 @@ service cloud.firestore {
             )
           )
         )
-        // Driver may only advance/cancel trip status; OTP verification itself runs in Cloud Functions.
+        // Driver may advance/cancel trip status; boarding OTP verification itself runs in Cloud Functions.
         || (
           resource.data.driverId == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys()
@@ -88,14 +71,12 @@ service cloud.firestore {
 
       allow delete: if false;
 
-      // Isolated passenger-only OTP verification digest (drivers are strictly denied read/write).
+      // Isolated OTP secret subcollection: written solely by Cloud Functions Admin SDK,
+      // readable only by the passenger, strictly denied to drivers.
       match /private/{secretDoc} {
         allow read: if isSignedIn()
           && get(/databases/$(database)/documents/bookings/$(bookingId)).data.passengerId == request.auth.uid;
-        allow create: if isSignedIn()
-          && request.resource.data.passengerId == request.auth.uid
-          && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.passengerId == request.auth.uid;
-        allow update, delete: if false;
+        allow write: if false;
       }
     }
 

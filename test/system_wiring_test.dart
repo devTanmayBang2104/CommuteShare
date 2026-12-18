@@ -122,7 +122,7 @@ void main() {
       expect(OfflineOutboxQueue().pendingMutations, isEmpty);
       expect(replayedPaths.length, 2);
       expect(replayedPaths.first, contains('/rides/ride-outbox-1'));
-      expect(replayedPaths.last, contains('/bookings/bkg-outbox-1'));
+      expect(replayedPaths.last, contains('/createBookingAtomic'));
 
       coordinator.dispose();
     });
@@ -316,15 +316,28 @@ void main() {
         throwsA(isA<OtpLockedException>()),
       );
 
-      // Simulate server creating booking (splitting private secret) & verifying via Cloud Function.
-      final writtenDocs = <String, Map<String, dynamic>>{};
+      // Simulate server Cloud Functions creating booking atomically, verifying OTP, & re-issuing PIN.
+      final functionCalls = <String, Map<String, dynamic>>{};
       int serverAttempts = 0;
 
       final client = MockClient((request) async {
-        if (request.method == 'PATCH') {
-          writtenDocs[request.url.path] =
-              jsonDecode(request.body) as Map<String, dynamic>;
-          return http.Response('{"name": "ok"}', 200);
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/createBookingAtomic')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final data = body['data'] as Map<String, dynamic>;
+          functionCalls['createBookingAtomic'] = data;
+          return http.Response(
+            jsonEncode({
+              'result': {
+                'bookingId': data['bookingId'] ?? booking.bookingId,
+                'otp': '9154',
+                'totalPrice': 450.0,
+                'seatsRemaining': 2,
+                'status': 'confirmed',
+              }
+            }),
+            200,
+          );
         }
 
         if (request.method == 'POST' && request.url.path.endsWith(':runQuery')) {
@@ -378,7 +391,7 @@ void main() {
               429,
             );
           }
-          if (submittedOtp == '8426') {
+          if (submittedOtp == '9154' || submittedOtp == '6280') {
             return http.Response(
               jsonEncode({'result': {'verified': true, 'status': 'in_progress'}}),
               200,
@@ -397,21 +410,27 @@ void main() {
           );
         }
 
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/reissueBoardingOtp')) {
+          serverAttempts = 0;
+          return http.Response(
+            jsonEncode({
+              'result': {
+                'bookingId': booking.bookingId,
+                'otp': '6280',
+              }
+            }),
+            200,
+          );
+        }
+
         return http.Response('Not Found', 404);
       });
 
       final bookingService = BookingService(httpClient: client);
-      await bookingService.createBooking(booking);
-
-      final sharedPath =
-          writtenDocs.keys.firstWhere((k) => k.endsWith('/bookings/bkg-otp-hash'));
-      final secretPath = writtenDocs.keys
-          .firstWhere((k) => k.endsWith('/bookings/bkg-otp-hash/private/boarding'));
-      final sharedFields = writtenDocs[sharedPath]!['fields'] as Map<String, dynamic>;
-      final secretFields = writtenDocs[secretPath]!['fields'] as Map<String, dynamic>;
-      expect(sharedFields.containsKey('otp'), isFalse);
-      expect(sharedFields.containsKey('otpHash'), isFalse);
-      expect(secretFields['otpHash']['stringValue'], booking.otpHash);
+      final serverCreated = await bookingService.createBooking(booking);
+      expect(functionCalls.containsKey('createBookingAtomic'), isTrue);
+      expect(serverCreated.otp, '9154');
 
       final driverBookings = await bookingService.getBookingsForDriver('drv-sec');
       expect(driverBookings.length, 1);
@@ -429,6 +448,17 @@ void main() {
       await expectLater(
         () => bookingService.verifyBookingOtpRemote(driverBookings.first, '3333'),
         throwsA(isA<OtpLockedException>()),
+      );
+
+      // Passenger re-issues PIN -> resets lockout & verifies with new PIN.
+      final reissuedOtp = await bookingService.reissueBoardingOtp(
+        booking.bookingId,
+        booking.passengerId,
+      );
+      expect(reissuedOtp, '6280');
+      expect(
+        await bookingService.verifyBookingOtpRemote(driverBookings.first, '6280'),
+        isTrue,
       );
     });
 
