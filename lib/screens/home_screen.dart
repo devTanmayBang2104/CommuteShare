@@ -155,17 +155,26 @@ class _HomeScreenState extends State<HomeScreen> {
 
                   // Desktop Horizontal Navigation Links
                   if (isDesktop) ...[
-                    const SizedBox(width: 40),
-                    _buildDesktopNavLink(0, 'Find Rides', Icons.search_rounded),
-                    const SizedBox(width: 8),
-                    _buildDesktopNavLink(1, 'Offer a Ride', Icons.add_circle_outline_rounded),
-                    const SizedBox(width: 8),
-                    _buildDesktopNavLink(2, 'My Trips', Icons.confirmation_num_outlined),
-                    const SizedBox(width: 8),
-                    _buildDesktopNavLink(3, 'Profile', Icons.person_outline_rounded),
-                  ],
-
-                  const Spacer(),
+                    const SizedBox(width: 24),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _buildDesktopNavLink(0, 'Find Rides', Icons.search_rounded),
+                            const SizedBox(width: 8),
+                            _buildDesktopNavLink(1, 'Offer a Ride', Icons.add_circle_outline_rounded),
+                            const SizedBox(width: 8),
+                            _buildDesktopNavLink(2, 'My Trips', Icons.confirmation_num_outlined),
+                            const SizedBox(width: 8),
+                            _buildDesktopNavLink(3, 'Profile', Icons.person_outline_rounded),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ] else
+                    const Spacer(),
 
                   // Quick 1-Tap Role Switcher Pill
                   Container(

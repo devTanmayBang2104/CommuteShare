@@ -1,10 +1,10 @@
-# Production-Grade System Design Architecture: CommuteShare 🚗⚡
+# Client-Side Resilience & Backend Architecture: CommuteShare
 
-CommuteShare incorporates enterprise distributed systems patterns to guarantee high availability, strict financial/booking consistency, sub-millisecond query performance, and offline reliability across intermittent intercity highway corridors.
+CommuteShare applies resilience, concurrency, and caching patterns inside the Flutter service layer (`lib/core/` and `lib/services/`), paired with Cloud Firestore security rules and a Cloud Functions blueprint for server-authoritative verification.
 
 ---
 
-## 🏛️ System Architecture Overview
+## System Architecture Overview
 
 ```
                         +---------------------------------------+
@@ -18,76 +18,52 @@ CommuteShare incorporates enterprise distributed systems patterns to guarantee h
                       +---------------------+---------------------+
                                             |
            +--------------------------------v--------------------------------+
-           |                ENTERPRISE SYSTEM DESIGN SUITE                   |
+           |                  CLIENT SYSTEM DESIGN LAYER                     |
            |                                                                 |
            |  [1] Token Bucket Rate Limiter   [2] Idempotency Key Manager    |
-           |  [3] Multi-Tier Cache-Aside      [4] Transactional Outbox (WAL) |
-           |  [5] Circuit Breaker + Jitter    [6] OTP Anti-Brute-Force Guard |
+           |  [3] Multi-Tier Cache-Aside      [4] OutboxSyncCoordinator      |
+           |  [5] Circuit Breaker + Jitter    [6] OtpCrypto & Brute Guard    |
            +--------------------------------+--------------------------------+
                                             |
               +-----------------------------+-----------------------------+
-              |                                                           |
-+-------------v--------------+                             +--------------v-------------+
-|    Cloud Firestore REST    |                             |   OpenStreetMap Nominatim  |
-|  (Persistence & Realtime)  |                             |    (Geocoding & Autocomp)  |
-+----------------------------+                             +----------------------------+
+              |                             |                             |
++-------------v--------------+   +----------v-----------+   +-------------v--------------+
+| Cloud Firestore SDK/REST   |   | firebase/functions/  |   | OpenStreetMap Nominatim    |
+| (Snapshots, Transactions,  |   | verifyBoardingOtp    |   | (Geocoding & Autocomplete) |
+|  firestore.rules, Bearer)  |   | (Server OTP Check)   |   +----------------------------+
++----------------------------+   +----------------------+
 ```
 
 ---
 
-## 💎 The Top 5 System Design Concepts
+## Implemented Patterns & Trust Boundaries
 
 ### 1. Resilience: Circuit Breaker with Canary Probing & Jittered Backoff
-- **The Challenge:** Upstream REST APIs and geocoding engines encounter transient outages, rate limits (HTTP 429), or network dropouts. Naive infinite retries create a "thundering herd" problem that overloads degraded backends.
-- **The Solution:** A 3-state state machine:
-  - `CLOSED`: Normal traffic flows directly to cloud endpoints.
-  - `OPEN`: After 3 consecutive failures, the circuit trips. Subsequent requests fail fast or execute fallback local data immediately without network latency.
-  - `HALF-OPEN`: After a reset timeout (10–15s), canary probes test upstream recovery. Two consecutive successful requests reset the circuit to `CLOSED`.
-- **Full Jitter Algorithm:** Prevents synchronized client retry spikes:
-  $$\text{Delay} = \text{UniformRandom}(0, \min(\text{MaxDelay}, \text{BaseDelay} \times 2^{\text{attempt}}))$$
+- **Implementation:** `CircuitBreaker` (`CLOSED` -> `OPEN` -> `HALF-OPEN`) and `RetryWithBackoff` (Full Jitter) protect Cloud Firestore REST and Nominatim HTTP calls.
+- **Strict Failure Semantics:** 4xx client/authorization errors throw `FirestoreHttpException` immediately without retrying or masquerading as successes. Transient 5xx/network outages open the circuit and enqueue offline mutations cleanly.
 
-### 2. Data Integrity: Idempotency Key Management & Anti-Double-Booking
-- **The Challenge:** In distributed mobile networks, a passenger on an unstable cellular connection may submit a booking request multiple times due to retry timeouts, risking double seat reservation and duplicate billing.
-- **The Solution:** 
-  - Every transaction is tagged with a client-generated UUIDv4 `Idempotency-Key`.
-  - The `IdempotencyManager` tracks in-flight requests and caches confirmed booking results with a 10-minute TTL.
-  - Replayed requests with the same key return the exact cached confirmation without decrementing seats or executing side-effects twice.
-  - Concurrent in-flight operations with identical keys are rejected with a `DuplicateRequestException`.
+### 2. Data Integrity: Idempotency Keys & Atomic Seat Transactions
+- **Implementation:**
+  - `IdempotencyManager` prevents accidental duplicate booking submissions from the same client within a 10-minute window.
+  - `RideService.bookSeats` executes an atomic `FirebaseFirestore.runTransaction` when the Firestore SDK is attached, and uses an in-process per-ride async lock plus Firestore REST `documents:commit` with `updateTime` preconditions (`409` conflict guard) on REST paths.
+  - Multi-seat or last-seat concurrent races cannot overshoot `availableSeats` below `0`.
 
-### 3. Performance: Multi-Tier Caching (L1 LRU + L2 Storage) with Cache-Aside
-- **The Challenge:** Carpooling platforms have an extreme read-to-write ratio (100:1 read queries per booking). Repeated database queries consume cloud egress quotas and increase latency.
-- **The Solution:**
-  - **L1 In-Memory LRU Cache:** LinkedHashMap-backed cache with sub-millisecond retrieval and 3-minute TTL.
-  - **L2 Durable Storage:** Persistent local storage cache (`PlatformStorage` / IndexedDB) for offline and cross-tab reuse.
-  - **Cache-Aside Flow:** Check L1 $\rightarrow$ Check L2 $\rightarrow$ Database Fetch $\rightarrow$ Write-through to L1 & L2.
-  - **Targeted Invalidation:** Whenever a new ride is posted, seat booked, or trip completed, matching search cache keys are invalidated immediately.
+### 3. Performance: Multi-Tier Caching & Snapshot Listeners
+- **Cache Hierarchy:** L1 in-memory LRU cache (`searchCache`, 3-minute TTL) + L2 durable persistence (`PlatformStorage` on Web and `SharedPreferences` on Android/iOS/Desktop). Every write (`postRide`, `bookSeats`, `updateRideStatus`) clears affected cache entries.
+- **Real-Time Sync:** `RideService.ridesStream` and `BookingService.watchBookingsForUser` subscribe to Firestore `.snapshots()` listeners whenever a `FirebaseFirestore` instance is attached, avoiding unnecessary 3-4s collection polling.
 
-### 4. Eventual Consistency: Transactional Offline Outbox Queue (WAL)
-- **The Challenge:** Drivers and passengers travel through highway dead zones (e.g., Western Ghats tunnels on the Mumbai-Pune Expressway). Offline status changes (e.g., "Start Trip", "Cancel Booking") would typically be dropped.
-- **The Solution:**
-  - Implements the **Transactional Outbox / Write-Ahead Log (WAL)** pattern.
-  - Offline mutations are persisted to durable storage before network transmission.
-  - A background synchronization worker drains pending mutations in strict FIFO sequence with exponential backoff when connectivity resumes.
+### 4. Eventual Consistency: Transactional Offline Outbox (`OutboxSyncCoordinator`)
+- **Implementation:** `OfflineOutboxQueue` persists pending writes (`post_ride`, `update_ride_status`, `create_booking`, `cancel_booking`, `update_booking_status`) to Web storage or `SharedPreferences`.
+- **Wired Replay:** `OutboxSyncCoordinator` starts during app bootstrap (`lib/main.dart`), hooks `AppLifecycleState.resumed`, and periodically drains the queue in FIFO order by delegating to `RideService.replayMutation` and `BookingService.replayMutation`.
 
-### 5. Security & Availability: Token Bucket Rate Limiting & OTP Brute-Force Guard
-- **The Challenge:** 
-  1. Automated scrapers can exhaust geocoding quotas and search APIs.
-  2. 4-digit boarding OTPs have 10,000 combinations; without protection, malicious actors could brute-force PIN verification.
-- **The Solution:**
-  - **Token Bucket Limiter:** Fractional token replenishment allows legitimate traffic bursts while capping sustained request frequency.
-  - **OTP Brute-Force Guard:** Tracks failed OTP verification attempts per booking ID. After 3 consecutive incorrect attempts, verification is locked for a 5-minute cooldown window, eliminating PIN enumeration attacks.
+### 5. Security, Access Control & Simulated Modules
+- **Rate Limiting:** `RideService.searchRides` enforces `searchRateLimiter.tryAcquire()`, throwing `RateLimitExceededException` when burst tokens (`15`) are exhausted.
+- **Scoped Queries & Bearer Auth:** `FirebaseConfig.authHeaders` attaches Firebase ID tokens on REST requests. `BookingService` queries by `passengerId`, `driverId`, or `rideId` rather than pulling all bookings globally, and strips plaintext OTPs (`redactedForDriver()`) when returning driver manifests.
+- **Hashed OTP & Brute-Force Guard:** `OtpCrypto` generates 4-digit PINs with `Random.secure()` and computes `SHA-256("<bookingId>:<otp>")` digests. `OtpBruteForceGuard` locks verification after 3 wrong 4-digit guesses. Authoritative server-side enforcement belongs in `firestore.rules` + `firebase/functions/index.js` (`verifyBoardingOtp`).
+- **Simulated Subsystems:** KYC/DL/RC/Aadhaar verification (`TrustVerificationService`), route telemetry simulations, and offline demo fallback accounts run client-side without external government or payment integrations.
 
 ---
 
-## 🧪 Automated System Design Test Verification
+## Automated Verification
 
-The system design suite is validated by dedicated automated unit and integration tests:
-
-| Test Group | Tests | Status |
-|---|---|---|
-| **Resilience (Circuit Breaker & Jitter)** | 4 tests | ✅ 100% Pass |
-| **Data Integrity (Idempotency Manager)** | 2 tests | ✅ 100% Pass |
-| **Performance (Multi-Tier Cache-Aside)** | 2 tests | ✅ 100% Pass |
-| **Eventual Consistency (Offline Outbox)** | 2 tests | ✅ 100% Pass |
-| **Security (Token Bucket & OTP Guard)** | 2 tests | ✅ 100% Pass |
-| **Total Test Suite** | **93 tests** | **✅ 100% Pass** |
+Verification is automated via GitHub Actions (`.github/workflows/ci.yml`), running `flutter analyze` and `flutter test` across unit, integration, widget, and system-wiring suites (`test/system_wiring_test.dart`, `test/widget_test.dart`).

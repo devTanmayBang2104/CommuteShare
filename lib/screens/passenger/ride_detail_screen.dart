@@ -1,5 +1,5 @@
-import 'dart:math';
 import 'package:flutter/material.dart';
+import '../../core/system_design.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
@@ -90,7 +90,8 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
 
     setState(() => _isBooking = true);
 
-    final randomOtp = (1000 + Random().nextInt(9000)).toString();
+    final randomOtp = OtpCrypto.generateSecureOtp();
+    final idempotencyKey = IdempotencyManager.generateKey();
 
     final booking = BookingModel(
       bookingId: const Uuid().v4(),
@@ -110,11 +111,25 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
       otp: randomOtp,
     );
 
-    final bookingOk = await context.read<BookingProvider>().createBooking(booking);
+    final bookingOk = await context
+        .read<BookingProvider>()
+        .createBooking(booking, idempotencyKey: idempotencyKey);
     if (!mounted) return;
-    final seatOk = await context.read<RideProvider>().bookSeats(ride.rideId, _seatsToBook);
+    final seatOk = bookingOk
+        ? await context.read<RideProvider>().bookSeats(ride.rideId, _seatsToBook)
+        : false;
 
     setState(() => _isBooking = false);
+
+    if (mounted && (!bookingOk || !seatOk)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not complete seat reservation. Seats may no longer be available.'),
+          backgroundColor: AppTheme.error,
+        ),
+      );
+      return;
+    }
 
     if (mounted && bookingOk && seatOk) {
       showDialog(

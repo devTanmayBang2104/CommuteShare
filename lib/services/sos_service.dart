@@ -4,16 +4,15 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../utils/platform_storage.dart';
 import '../models/safety_models.dart';
+import '../core/system_design.dart';
 
 class SosService {
   static final SosService instance = SosService._internal();
 
-  static const String _projectId = 'commuteshare-f5297';
-  static const String _apiKey = 'AIzaSyBqebWLFmez9WAew2CMJlT3Bgnbvx2liMk';
-  static const String _alertsUrl =
-      'https://firestore.googleapis.com/v1/projects/$_projectId/databases/(default)/documents/sos_alerts';
-  static const String _contactsUrl =
-      'https://firestore.googleapis.com/v1/projects/$_projectId/databases/(default)/documents/emergency_contacts';
+  static String get _apiKey => FirebaseConfig.apiKey;
+  static String get _alertsUrl => FirebaseConfig.collectionUrl('sos_alerts');
+  static String get _contactsUrl =>
+      FirebaseConfig.collectionUrl('emergency_contacts');
 
   final List<EmergencyContactModel> _contacts = [];
   final List<SosAlertModel> _alerts = [];

@@ -1,3 +1,5 @@
+import '../core/security/otp_crypto.dart';
+
 class BookingModel {
   final String bookingId;
   final String rideId;
@@ -14,7 +16,8 @@ class BookingModel {
   final String status; // 'confirmed', 'in_progress', 'completed', 'cancelled'
   final DateTime bookedAt;
   final double? rating; // 1.0 - 5.0 star rating given by passenger
-  final String otp; // 4-digit ride verification code
+  final String otp; // 4-digit ride verification code (masked as '****' on remote driver views)
+  final String otpHash; // SHA-256(bookingId:otp) digest for verification without exposing plaintext
 
   BookingModel({
     required this.bookingId,
@@ -32,22 +35,34 @@ class BookingModel {
     this.status = 'confirmed',
     required this.bookedAt,
     this.rating,
-    this.otp = '4829',
-  });
+    String? otp,
+    String? otpHash,
+  })  : otp = otp ?? '4829',
+        otpHash = (otpHash != null && otpHash.isNotEmpty)
+            ? otpHash
+            : OtpCrypto.hashBookingOtp(bookingId, otp ?? '4829');
 
-  static String generateFallbackOtp(String seed) {
-    if (seed.isEmpty) return '4829';
-    final val = (seed.hashCode.abs() % 9000) + 1000;
-    return val.toString();
+  /// Generates a cryptographically random 4-digit OTP (non-predictable).
+  static String generateFallbackOtp([String _ = '']) {
+    return OtpCrypto.generateSecureOtp();
   }
 
+  /// Verifies [candidate] against the stored SHA-256 [otpHash] in constant time.
   bool verifyOtp(String candidate) {
-    if (candidate.trim().isEmpty) return false;
-    return otp.trim() == candidate.trim();
+    final trimmed = candidate.trim();
+    if (trimmed.isEmpty) return false;
+    final candidateHash = OtpCrypto.hashBookingOtp(bookingId, trimmed);
+    return OtpCrypto.constantTimeEquals(otpHash, candidateHash);
   }
 
-  Map<String, dynamic> toMap() {
-    final map = {
+  /// Returns a driver-safe copy where plaintext [otp] is redacted while [otpHash]
+  /// remains available for boarding verification.
+  BookingModel redactedForDriver() {
+    return copyWith(otp: '****', otpHash: otpHash);
+  }
+
+  Map<String, dynamic> toMap({bool includePlainOtp = true}) {
+    final map = <String, dynamic>{
       'bookingId': bookingId,
       'rideId': rideId,
       'driverId': driverId,
@@ -62,8 +77,11 @@ class BookingModel {
       'totalPrice': totalPrice,
       'status': status,
       'bookedAt': bookedAt.toIso8601String(),
-      'otp': otp,
+      'otpHash': otpHash,
     };
+    if (includePlainOtp) {
+      map['otp'] = otp;
+    }
     if (rating != null) {
       map['rating'] = rating!;
     }
@@ -71,7 +89,13 @@ class BookingModel {
   }
 
   factory BookingModel.fromMap(Map<String, dynamic> map, {String? docId}) {
-    final id = docId ?? map['bookingId'] ?? '';
+    final id = (docId ?? map['bookingId'] ?? '').toString();
+    final rawOtp = map['otp']?.toString();
+    final rawHash = map['otpHash']?.toString();
+    final effectiveOtp = (rawOtp != null && rawOtp.isNotEmpty)
+        ? rawOtp
+        : (rawHash != null && rawHash.isNotEmpty ? '****' : generateFallbackOtp(id));
+
     return BookingModel(
       bookingId: id,
       rideId: map['rideId'] ?? '',
@@ -94,7 +118,8 @@ class BookingModel {
           ? DateTime.tryParse(map['bookedAt']) ?? DateTime.now()
           : DateTime.now(),
       rating: (map['rating'] is num) ? (map['rating'] as num).toDouble() : null,
-      otp: map['otp']?.toString() ?? generateFallbackOtp(id),
+      otp: effectiveOtp,
+      otpHash: rawHash,
     );
   }
 
@@ -115,9 +140,17 @@ class BookingModel {
     DateTime? bookedAt,
     double? rating,
     String? otp,
+    String? otpHash,
   }) {
+    final nextId = bookingId ?? this.bookingId;
+    final nextOtp = otp ?? this.otp;
+    final nextHash = otpHash ??
+        (otp != null && otp != '****'
+            ? OtpCrypto.hashBookingOtp(nextId, nextOtp)
+            : this.otpHash);
+
     return BookingModel(
-      bookingId: bookingId ?? this.bookingId,
+      bookingId: nextId,
       rideId: rideId ?? this.rideId,
       driverId: driverId ?? this.driverId,
       passengerId: passengerId ?? this.passengerId,
@@ -132,7 +165,8 @@ class BookingModel {
       status: status ?? this.status,
       bookedAt: bookedAt ?? this.bookedAt,
       rating: rating ?? this.rating,
-      otp: otp ?? this.otp,
+      otp: nextOtp,
+      otpHash: nextHash,
     );
   }
 }

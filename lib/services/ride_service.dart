@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/platform_storage.dart';
 import '../models/ride_model.dart';
 import '../core/system_design.dart';
@@ -9,7 +12,11 @@ import 'mock_data.dart';
 
 class RideService {
   final FirebaseFirestore? firestore;
+  final FirebaseAuth? firebaseAuth;
+  final http.Client _httpClient;
+  final bool _enableRemoteRest;
   final List<RideModel> _localRides = [];
+  final Map<String, Future<void>> _seatLocks = {};
 
   // Top System Design Components
   final CircuitBreaker firestoreCircuitBreaker = CircuitBreaker(
@@ -27,17 +34,59 @@ class RideService {
     defaultTtl: const Duration(minutes: 3),
   );
 
-  static const String _projectId = 'commuteshare-f5297';
-  static const String _apiKey = 'AIzaSyBqebWLFmez9WAew2CMJlT3Bgnbvx2liMk';
-  static const String _baseUrl =
-      'https://firestore.googleapis.com/v1/projects/$_projectId/databases/(default)/documents/rides';
+  static const String _storageKey = 'cs_custom_rides';
 
-  RideService({this.firestore}) {
+  String get _baseUrl => FirebaseConfig.collectionUrl('rides');
+  String get _apiKey => FirebaseConfig.apiKey;
+
+  RideService({
+    this.firestore,
+    this.firebaseAuth,
+    http.Client? httpClient,
+    bool? enableRemoteRest,
+  })  : _httpClient = httpClient ?? http.Client(),
+        _enableRemoteRest =
+            enableRemoteRest ?? (firebaseAuth != null || httpClient != null) {
     _localRides.addAll(MockData.initialRides);
     _loadCustomRidesFromStorage();
   }
 
-  Map<String, dynamic> _rideToFirestoreRest(RideModel r) {
+  /// Hydrates persisted custom rides from SharedPreferences on non-web platforms.
+  Future<void> hydrateFromDisk() async {
+    if (kIsWeb) {
+      _loadCustomRidesFromStorage();
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_storageKey);
+      if (raw != null && raw.isNotEmpty) {
+        _mergeCustomRidesJson(raw);
+      }
+    } catch (e) {
+      debugPrint('Error hydrating custom rides on mobile: $e');
+    }
+  }
+
+  void _mergeCustomRidesJson(String raw) {
+    final List<dynamic> decoded = jsonDecode(raw);
+    final validCustomIds = <String>{};
+    for (final item in decoded) {
+      final ride = RideModel.fromMap(Map<String, dynamic>.from(item));
+      validCustomIds.add(ride.rideId);
+      final idx = _localRides.indexWhere((r) => r.rideId == ride.rideId);
+      if (idx == -1) {
+        _localRides.insert(0, ride);
+      } else {
+        _localRides[idx] = ride;
+      }
+    }
+    _localRides.removeWhere((r) =>
+        !MockData.initialRides.any((m) => m.rideId == r.rideId) &&
+        !validCustomIds.contains(r.rideId));
+  }
+
+  Map<String, dynamic> _rideToFirestoreFields(RideModel r) {
     final fields = <String, dynamic>{
       'rideId': {'stringValue': r.rideId},
       'driverId': {'stringValue': r.driverId},
@@ -56,20 +105,15 @@ class RideService {
       'status': {'stringValue': r.status},
       'createdAt': {'stringValue': r.createdAt.toIso8601String()},
     };
-    if (r.pickupLat != null) {
-      fields['pickupLat'] = {'doubleValue': r.pickupLat};
-    }
-    if (r.pickupLon != null) {
-      fields['pickupLon'] = {'doubleValue': r.pickupLon};
-    }
-    if (r.dropLat != null) {
-      fields['dropLat'] = {'doubleValue': r.dropLat};
-    }
-    if (r.dropLon != null) {
-      fields['dropLon'] = {'doubleValue': r.dropLon};
-    }
-    return {'fields': fields};
+    if (r.pickupLat != null) fields['pickupLat'] = {'doubleValue': r.pickupLat};
+    if (r.pickupLon != null) fields['pickupLon'] = {'doubleValue': r.pickupLon};
+    if (r.dropLat != null) fields['dropLat'] = {'doubleValue': r.dropLat};
+    if (r.dropLon != null) fields['dropLon'] = {'doubleValue': r.dropLon};
+    return fields;
   }
+
+  Map<String, dynamic> _rideToFirestoreRest(RideModel r) =>
+      {'fields': _rideToFirestoreFields(r)};
 
   RideModel? _firestoreDocToRide(Map<String, dynamic> doc) {
     try {
@@ -125,43 +169,33 @@ class RideService {
   }
 
   void _loadCustomRidesFromStorage() {
-    if (kIsWeb) {
-      try {
-        final raw = PlatformStorage.getItem('cs_custom_rides');
-        if (raw != null && raw.isNotEmpty) {
-          final List<dynamic> decoded = jsonDecode(raw);
-          final validCustomIds = <String>{};
-          for (final item in decoded) {
-            final ride = RideModel.fromMap(Map<String, dynamic>.from(item));
-            validCustomIds.add(ride.rideId);
-            final idx = _localRides.indexWhere((r) => r.rideId == ride.rideId);
-            if (idx == -1) {
-              _localRides.insert(0, ride);
-            } else {
-              _localRides[idx] = ride;
-            }
-          }
-          _localRides.removeWhere((r) =>
-              !MockData.initialRides.any((m) => m.rideId == r.rideId) &&
-              !validCustomIds.contains(r.rideId));
-        }
-      } catch (e) {
-        debugPrint('Error loading custom rides from storage: $e');
+    if (!kIsWeb) return;
+    try {
+      final raw = PlatformStorage.getItem(_storageKey);
+      if (raw != null && raw.isNotEmpty) {
+        _mergeCustomRidesJson(raw);
       }
+    } catch (e) {
+      debugPrint('Error loading custom rides from storage: $e');
     }
   }
 
   void _persistCustomRidesToStorage() {
-    if (kIsWeb) {
-      try {
-        final custom = _localRides
-            .where((r) => !MockData.initialRides.any((m) => m.rideId == r.rideId))
-            .map((r) => r.toMap())
-            .toList();
-        PlatformStorage.setItem('cs_custom_rides', jsonEncode(custom));
-      } catch (e) {
-        debugPrint('Error saving custom rides to storage: $e');
+    try {
+      final custom = _localRides
+          .where((r) => !MockData.initialRides.any((m) => m.rideId == r.rideId))
+          .map((r) => r.toMap())
+          .toList();
+      final encoded = jsonEncode(custom);
+      if (kIsWeb) {
+        PlatformStorage.setItem(_storageKey, encoded);
+      } else {
+        SharedPreferences.getInstance().then((prefs) {
+          prefs.setString(_storageKey, encoded);
+        }).catchError((_) {});
       }
+    } catch (e) {
+      debugPrint('Error saving custom rides to storage: $e');
     }
   }
 
@@ -170,60 +204,81 @@ class RideService {
     return List.unmodifiable(_localRides);
   }
 
+  /// Uses real Firestore snapshot listener when [firestore] is initialized;
+  /// falls back to a throttled stream only in offline/REST-only environments.
   Stream<List<RideModel>> get ridesStream {
-    return Stream.periodic(const Duration(seconds: 4))
+    final db = firestore;
+    if (db != null) {
+      return db.collection('rides').snapshots().map((snapshot) {
+        for (final d in snapshot.docs) {
+          final ride = RideModel.fromMap(d.data(), docId: d.id);
+          _upsertLocalRide(ride);
+        }
+        _persistCustomRidesToStorage();
+        _localRides.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        return List<RideModel>.from(_localRides);
+      });
+    }
+    if (!_enableRemoteRest) {
+      return Stream.value(List<RideModel>.from(_localRides));
+    }
+    return Stream.periodic(const Duration(seconds: 15))
         .asyncMap((_) => getAllRides());
   }
 
-  /// Get ALL rides (scheduled, ongoing, completed) merging Firestore REST + local storage.
-  /// Driver trips and manifests rely on this so rides NEVER vanish after refresh.
+  void _upsertLocalRide(RideModel ride) {
+    final idx = _localRides.indexWhere((r) => r.rideId == ride.rideId);
+    if (idx == -1) {
+      _localRides.add(ride);
+    } else {
+      _localRides[idx] = ride;
+    }
+  }
+
+  /// Get ALL rides (scheduled, ongoing, completed) merging Firestore + local storage.
   Future<List<RideModel>> getAllRides() async {
     _loadCustomRidesFromStorage();
 
-    // 1. Fetch live directly from Cloud Firestore REST API
-    try {
-      final resp = await http.get(Uri.parse('$_baseUrl?key=$_apiKey'));
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        final docs = data['documents'] as List<dynamic>? ?? [];
-        for (final d in docs) {
-          final ride = _firestoreDocToRide(d as Map<String, dynamic>);
-          if (ride != null) {
-            final idx = _localRides.indexWhere((r) => r.rideId == ride.rideId);
-            if (idx == -1) {
-              _localRides.add(ride);
-            } else {
-              _localRides[idx] = ride;
-            }
-          }
-        }
-        _persistCustomRidesToStorage();
-      }
-    } catch (e) {
-      debugPrint('Firestore REST fetch error in getAllRides: $e');
-    }
-
-    // 2. Cloud Firestore SDK fallback
+    // 1. Prefer live Cloud Firestore SDK when available
     final db = firestore;
     if (db != null) {
       try {
         final snapshot = await db.collection('rides').get();
         if (snapshot.docs.isNotEmpty) {
           for (final d in snapshot.docs) {
-            final ride = RideModel.fromMap(d.data(), docId: d.id);
-            final idx = _localRides.indexWhere((r) => r.rideId == ride.rideId);
-            if (idx == -1) {
-              _localRides.add(ride);
-            } else {
-              _localRides[idx] = ride;
-            }
+            _upsertLocalRide(RideModel.fromMap(d.data(), docId: d.id));
           }
           _persistCustomRidesToStorage();
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('Firestore SDK fetch error in getAllRides: $e');
+      }
+    } else if (_enableRemoteRest) {
+      // 2. Authenticated Cloud Firestore REST API fallback
+      try {
+        final headers = await FirebaseConfig.authHeaders(firebaseAuth, jsonContent: false);
+        final resp = await _httpClient.get(
+          Uri.parse('$_baseUrl?key=$_apiKey'),
+          headers: headers,
+        );
+        if (resp.statusCode == 200) {
+          final data = jsonDecode(resp.body) as Map<String, dynamic>;
+          final docs = data['documents'] as List<dynamic>? ?? [];
+          for (final d in docs) {
+            final ride = _firestoreDocToRide(d as Map<String, dynamic>);
+            if (ride != null) {
+              _upsertLocalRide(ride);
+            }
+          }
+          _persistCustomRidesToStorage();
+        } else if (resp.statusCode >= 400) {
+          debugPrint('Firestore REST getAllRides error: ${resp.statusCode}');
+        }
+      } catch (e) {
+        debugPrint('Firestore REST fetch error in getAllRides: $e');
+      }
     }
 
-    // Sort by creation time so newest rides appear first
     _localRides.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return List<RideModel>.from(_localRides);
   }
@@ -239,8 +294,12 @@ class RideService {
     required String destination,
     DateTime? date,
   }) async {
-    // 1. Enforce Token Bucket Rate Limiting against search scraping
-    searchRateLimiter.tryAcquire();
+    // 1. Strictly enforce Token Bucket Rate Limiting against search scraping
+    if (!searchRateLimiter.tryAcquire()) {
+      throw RateLimitExceededException(
+        'Too many ride searches in a short window. Please wait a moment and try again.',
+      );
+    }
 
     final originClean = origin.trim().toLowerCase();
     final destClean = destination.trim().toLowerCase();
@@ -272,74 +331,158 @@ class RideService {
   }
 
   Future<RideModel> postRide(RideModel newRide) async {
-    // 1. Direct Cloud Firestore write via REST API protected by Circuit Breaker
-    try {
-      await firestoreCircuitBreaker.execute(() async {
-        final url = '$_baseUrl/${newRide.rideId}?key=$_apiKey';
-        final body = jsonEncode(_rideToFirestoreRest(newRide));
-        final resp = await http.patch(
-          Uri.parse(url),
-          headers: {'Content-Type': 'application/json'},
-          body: body,
-        );
-        if (resp.statusCode >= 500) {
-          throw Exception('Firestore 5xx Server Error: ${resp.statusCode}');
-        }
-        debugPrint('Posted ride to Cloud Firestore: ${resp.statusCode}');
-      });
-    } catch (e) {
-      debugPrint('Error posting ride to Cloud Firestore: $e');
-      // Offline outbox queue fallback for guaranteed eventual consistency
-      OfflineOutboxQueue().enqueue(
-        type: 'post_ride',
-        payload: newRide.toMap(),
-      );
-    }
-
-    // 2. Firestore SDK fallback
     final db = firestore;
     if (db != null) {
+      await db.collection('rides').doc(newRide.rideId).set(newRide.toMap());
+    } else if (_enableRemoteRest) {
       try {
-        await db.collection('rides').doc(newRide.rideId).set(newRide.toMap());
-      } catch (_) {}
+        await firestoreCircuitBreaker.execute(() async {
+          final url = '$_baseUrl/${newRide.rideId}?key=$_apiKey';
+          final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+          final resp = await _httpClient.patch(
+            Uri.parse(url),
+            headers: headers,
+            body: jsonEncode(_rideToFirestoreRest(newRide)),
+          );
+          if (resp.statusCode >= 400 && resp.statusCode < 500) {
+            throw FirestoreHttpException(
+              statusCode: resp.statusCode,
+              body: resp.body,
+              operation: 'postRide',
+            );
+          }
+          if (resp.statusCode >= 500) {
+            throw FirestoreHttpException(
+              statusCode: resp.statusCode,
+              body: resp.body,
+              operation: 'postRide',
+            );
+          }
+        });
+      } on FirestoreHttpException catch (e) {
+        if (e.isClientError) rethrow;
+        await OfflineOutboxQueue().enqueue(
+          type: 'post_ride',
+          payload: newRide.toMap(),
+        );
+      } catch (e) {
+        debugPrint('Network/Circuit failure posting ride, queued in outbox: $e');
+        await OfflineOutboxQueue().enqueue(
+          type: 'post_ride',
+          payload: newRide.toMap(),
+        );
+      }
     }
 
-    _localRides.insert(0, newRide);
+    _upsertLocalRide(newRide);
     _persistCustomRidesToStorage();
-    searchCache.clear(); // Cache invalidation on mutation
+    searchCache.clear();
     return newRide;
   }
 
+  /// Atomically reserves [seatsToBook] seats on [rideId].
+  ///
+  /// Uses a per-ride serialized queue locally, a Firestore Transaction when
+  /// [firestore] is configured, or an optimistic-concurrency `updateTime`
+  /// `:commit` precondition over REST.
   Future<bool> bookSeats(String rideId, int seatsToBook) async {
-    // 1. Update in Cloud Firestore REST
+    if (seatsToBook <= 0) return false;
+
+    final previous = _seatLocks[rideId] ?? Future.value();
+    final completer = Completer<void>();
+    _seatLocks[rideId] = completer.future;
+
     try {
-      final getUrl = '$_baseUrl/$rideId?key=$_apiKey';
-      final resp = await http.get(Uri.parse(getUrl));
-      if (resp.statusCode == 200) {
-        final doc = jsonDecode(resp.body) as Map<String, dynamic>;
-        final ride = _firestoreDocToRide(doc);
-        if (ride != null && ride.availableSeats >= seatsToBook) {
-          final newAvailable = ride.availableSeats - seatsToBook;
-          final updateDoc = {
-            'fields': {
-              'availableSeats': {'integerValue': newAvailable.toString()}
-            }
-          };
-          final patchUrl =
-              '$_baseUrl/$rideId?updateMask.fieldPaths=availableSeats&key=$_apiKey';
-          await http.patch(
-            Uri.parse(patchUrl),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(updateDoc),
-          );
-          debugPrint('Booked seat in Cloud Firestore: $newAvailable seats remaining');
-        }
+      await previous;
+      return await _bookSeatsSynchronized(rideId, seatsToBook);
+    } finally {
+      if (!completer.isCompleted) {
+        completer.complete();
       }
-    } catch (e) {
-      debugPrint('Error updating seats in Cloud Firestore: $e');
+    }
+  }
+
+  Future<bool> _bookSeatsSynchronized(String rideId, int seatsToBook) async {
+    final db = firestore;
+    if (db != null) {
+      final docRef = db.collection('rides').doc(rideId);
+      final committed = await db.runTransaction<bool>((tx) async {
+        final snap = await tx.get(docRef);
+        if (!snap.exists || snap.data() == null) return false;
+        final remoteRide = RideModel.fromMap(snap.data()!, docId: snap.id);
+        if (remoteRide.status != 'scheduled' ||
+            remoteRide.availableSeats < seatsToBook) {
+          return false;
+        }
+        tx.update(docRef, {
+          'availableSeats': remoteRide.availableSeats - seatsToBook,
+        });
+        return true;
+      });
+      if (!committed) return false;
+    } else if (_enableRemoteRest) {
+      final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+      final getResp = await _httpClient.get(
+        Uri.parse('$_baseUrl/$rideId?key=$_apiKey'),
+        headers: headers,
+      );
+      if (getResp.statusCode == 404) return false;
+      if (getResp.statusCode >= 400) {
+        throw FirestoreHttpException(
+          statusCode: getResp.statusCode,
+          body: getResp.body,
+          operation: 'bookSeats:read',
+        );
+      }
+
+      final doc = jsonDecode(getResp.body) as Map<String, dynamic>;
+      final ride = _firestoreDocToRide(doc);
+      if (ride == null ||
+          ride.status != 'scheduled' ||
+          ride.availableSeats < seatsToBook) {
+        return false;
+      }
+
+      final newAvailable = ride.availableSeats - seatsToBook;
+      final updateTime = doc['updateTime'] as String?;
+      final docPath =
+          'projects/${FirebaseConfig.projectId}/databases/(default)/documents/rides/$rideId';
+
+      final writeOp = <String, dynamic>{
+        'update': {
+          'name': docPath,
+          'fields': {
+            ..._rideToFirestoreFields(ride.copyWith(availableSeats: newAvailable)),
+          },
+        },
+        'updateMask': {
+          'fieldPaths': ['availableSeats']
+        },
+        if (updateTime != null && updateTime.isNotEmpty)
+          'currentDocument': {'updateTime': updateTime}
+        else
+          'currentDocument': {'exists': true},
+      };
+
+      final commitResp = await _httpClient.post(
+        Uri.parse('${FirebaseConfig.commitUrl()}?key=$_apiKey'),
+        headers: headers,
+        body: jsonEncode({'writes': [writeOp]}),
+      );
+      if (commitResp.statusCode == 409) {
+        // Concurrent booking modified the document first
+        return false;
+      }
+      if (commitResp.statusCode >= 400) {
+        throw FirestoreHttpException(
+          statusCode: commitResp.statusCode,
+          body: commitResp.body,
+          operation: 'bookSeats:commit',
+        );
+      }
     }
 
-    // 2. Local state update
+    // Local synchronized update
     final index = _localRides.indexWhere((r) => r.rideId == rideId);
     if (index != -1) {
       if (_localRides[index].availableSeats < seatsToBook) {
@@ -368,22 +511,49 @@ class RideService {
   }
 
   Future<bool> updateRideStatus(String rideId, String newStatus) async {
-    // 1. Update in Cloud Firestore REST
-    try {
-      final url = '$_baseUrl/$rideId?updateMask.fieldPaths=status&key=$_apiKey';
-      final updateDoc = {
-        'fields': {
-          'status': {'stringValue': newStatus}
+    final db = firestore;
+    if (db != null) {
+      await db.collection('rides').doc(rideId).update({'status': newStatus});
+    } else if (_enableRemoteRest) {
+      try {
+        final url = '$_baseUrl/$rideId?updateMask.fieldPaths=status&key=$_apiKey';
+        final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+        final updateDoc = {
+          'fields': {
+            'status': {'stringValue': newStatus}
+          }
+        };
+        final resp = await _httpClient.patch(
+          Uri.parse(url),
+          headers: headers,
+          body: jsonEncode(updateDoc),
+        );
+        if (resp.statusCode >= 400 && resp.statusCode < 500) {
+          throw FirestoreHttpException(
+            statusCode: resp.statusCode,
+            body: resp.body,
+            operation: 'updateRideStatus',
+          );
         }
-      };
-      await http.patch(
-        Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(updateDoc),
-      );
-      debugPrint('Updated ride $rideId status to $newStatus in Cloud Firestore');
-    } catch (e) {
-      debugPrint('Error updating ride status in Cloud Firestore: $e');
+        if (resp.statusCode >= 500) {
+          throw FirestoreHttpException(
+            statusCode: resp.statusCode,
+            body: resp.body,
+            operation: 'updateRideStatus',
+          );
+        }
+      } on FirestoreHttpException catch (e) {
+        if (e.isClientError) rethrow;
+        await OfflineOutboxQueue().enqueue(
+          type: 'update_ride_status',
+          payload: {'rideId': rideId, 'status': newStatus},
+        );
+      } catch (_) {
+        await OfflineOutboxQueue().enqueue(
+          type: 'update_ride_status',
+          payload: {'rideId': rideId, 'status': newStatus},
+        );
+      }
     }
 
     final index = _localRides.indexWhere((r) => r.rideId == rideId);
@@ -398,27 +568,72 @@ class RideService {
   }
 
   Future<bool> deleteRide(String rideId) async {
-    // 1. Delete from Cloud Firestore REST
-    try {
-      final url = '$_baseUrl/$rideId?key=$_apiKey';
-      final resp = await http.delete(Uri.parse(url));
-      debugPrint('Deleted ride from Cloud Firestore: ${resp.statusCode}');
-    } catch (e) {
-      debugPrint('Error deleting ride from Cloud Firestore: $e');
-    }
-
-    // 2. Firestore SDK fallback
     final db = firestore;
     if (db != null) {
-      try {
-        await db.collection('rides').doc(rideId).delete();
-      } catch (_) {}
+      await db.collection('rides').doc(rideId).delete();
+    } else if (_enableRemoteRest) {
+      final url = '$_baseUrl/$rideId?key=$_apiKey';
+      final headers = await FirebaseConfig.authHeaders(firebaseAuth, jsonContent: false);
+      final resp = await _httpClient.delete(Uri.parse(url), headers: headers);
+      if (resp.statusCode >= 400 && resp.statusCode != 404) {
+        throw FirestoreHttpException(
+          statusCode: resp.statusCode,
+          body: resp.body,
+          operation: 'deleteRide',
+        );
+      }
     }
 
     _localRides.removeWhere((r) => r.rideId == rideId);
     _persistCustomRidesToStorage();
     searchCache.clear();
     return true;
+  }
+
+  /// Replays a single ride mutation from [OfflineOutboxQueue].
+  Future<bool> replayMutation(OutboxMutation mutation) async {
+    try {
+      switch (mutation.type) {
+        case 'post_ride':
+          final ride = RideModel.fromMap(mutation.payload);
+          if (firestore != null) {
+            await firestore!.collection('rides').doc(ride.rideId).set(ride.toMap());
+            return true;
+          }
+          if (!_enableRemoteRest) return true;
+          final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+          final resp = await _httpClient.patch(
+            Uri.parse('$_baseUrl/${ride.rideId}?key=$_apiKey'),
+            headers: headers,
+            body: jsonEncode(_rideToFirestoreRest(ride)),
+          );
+          return resp.statusCode >= 200 && resp.statusCode < 300;
+        case 'update_ride_status':
+          final rideId = mutation.payload['rideId'] as String?;
+          final status = mutation.payload['status'] as String?;
+          if (rideId == null || status == null) return false;
+          if (firestore != null) {
+            await firestore!.collection('rides').doc(rideId).update({'status': status});
+            return true;
+          }
+          if (!_enableRemoteRest) return true;
+          final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+          final resp = await _httpClient.patch(
+            Uri.parse('$_baseUrl/$rideId?updateMask.fieldPaths=status&key=$_apiKey'),
+            headers: headers,
+            body: jsonEncode({
+              'fields': {
+                'status': {'stringValue': status}
+              }
+            }),
+          );
+          return resp.statusCode >= 200 && resp.statusCode < 300;
+        default:
+          return false;
+      }
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<int> seedSampleRidesToFirestore() async {

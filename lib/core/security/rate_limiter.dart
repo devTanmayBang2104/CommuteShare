@@ -1,5 +1,14 @@
 import 'dart:math';
 
+/// Thrown when a client-side rate limiter rejects a request after token exhaustion.
+class RateLimitExceededException implements Exception {
+  final String message;
+  RateLimitExceededException(this.message);
+
+  @override
+  String toString() => 'RateLimitExceededException: $message';
+}
+
 /// Production-Grade Token Bucket Rate Limiter
 ///
 /// Implements the classic Token Bucket algorithm with fractional token

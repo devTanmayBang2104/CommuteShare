@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../../utils/platform_storage.dart';
 
@@ -12,7 +14,7 @@ enum MutationStatus {
 
 class OutboxMutation {
   final String id;
-  final String type; // e.g. 'book_seat', 'cancel_booking', 'update_ride_status', 'verify_otp'
+  final String type; // e.g. 'create_booking', 'cancel_booking', 'post_ride', 'update_ride_status', 'book_seats'
   final Map<String, dynamic> payload;
   final DateTime createdAt;
   int retryCount;
@@ -51,8 +53,8 @@ class OutboxMutation {
 
 typedef MutationDispatcher = Future<bool> Function(OutboxMutation mutation);
 
-/// Transactional Outbox Pattern for guaranteed eventual consistency
-/// across intermittent mobile/highway connectivity dead zones.
+/// Client-side Transactional Outbox (Write-Ahead Log) for eventual consistency
+/// across intermittent highway connectivity dead zones.
 class OfflineOutboxQueue {
   static const String _storageKey = 'cs_outbox_mutations';
   static final OfflineOutboxQueue _instance = OfflineOutboxQueue._internal();
@@ -69,7 +71,28 @@ class OfflineOutboxQueue {
 
   int get queueLength => _queue.length;
 
-  /// Enqueue a mutation to durable persistent storage (Write-Ahead Log)
+  /// Hydrates persisted mutations from SharedPreferences on non-web platforms.
+  Future<void> hydrateFromDisk() async {
+    if (kIsWeb) {
+      _loadQueue();
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_storageKey);
+      if (raw != null && raw.isNotEmpty) {
+        final List<dynamic> list = jsonDecode(raw);
+        for (final item in list) {
+          final m = OutboxMutation.fromMap(Map<String, dynamic>.from(item));
+          if (!_queue.any((existing) => existing.id == m.id)) {
+            _queue.add(m);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Enqueue a mutation to durable persistent storage (Write-Ahead Log).
   Future<OutboxMutation> enqueue({
     required String type,
     required Map<String, dynamic> payload,
@@ -129,11 +152,18 @@ class OfflineOutboxQueue {
   void _persistQueue() {
     try {
       final raw = jsonEncode(_queue.map((m) => m.toMap()).toList());
-      PlatformStorage.setItem(_storageKey, raw);
+      if (kIsWeb) {
+        PlatformStorage.setItem(_storageKey, raw);
+      } else {
+        SharedPreferences.getInstance().then((prefs) {
+          prefs.setString(_storageKey, raw);
+        }).catchError((_) {});
+      }
     } catch (_) {}
   }
 
   void _loadQueue() {
+    if (!kIsWeb) return;
     try {
       final raw = PlatformStorage.getItem(_storageKey);
       if (raw != null && raw.isNotEmpty) {
@@ -148,6 +178,12 @@ class OfflineOutboxQueue {
 
   void clear() {
     _queue.clear();
-    PlatformStorage.removeItem(_storageKey);
+    if (kIsWeb) {
+      PlatformStorage.removeItem(_storageKey);
+    } else {
+      SharedPreferences.getInstance().then((prefs) {
+        prefs.remove(_storageKey);
+      }).catchError((_) {});
+    }
   }
 }

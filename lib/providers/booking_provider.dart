@@ -64,11 +64,14 @@ class BookingProvider with ChangeNotifier {
     }
   }
 
-  Future<bool> createBooking(BookingModel booking) async {
+  Future<bool> createBooking(BookingModel booking, {String? idempotencyKey}) async {
     _isLoading = true;
     notifyListeners();
     try {
-      final created = await _bookingService.createBooking(booking);
+      final created = await _bookingService.createBooking(
+        booking,
+        idempotencyKey: idempotencyKey,
+      );
       _allBookings.removeWhere((b) => b.bookingId == created.bookingId);
       _allBookings.insert(0, created);
       _userBookings.removeWhere((b) => b.bookingId == created.bookingId);
@@ -96,14 +99,22 @@ class BookingProvider with ChangeNotifier {
     return success;
   }
 
-  /// Verify passenger's OTP and mark booking as in_progress (onboard)
+  /// Verify passenger's OTP against its SHA-256 hash and brute-force guard,
+  /// then mark booking as `in_progress` (onboard).
   Future<bool> verifyOtp(String bookingId, String enteredOtp) async {
-    // Find booking
     BookingModel? target;
     for (final b in _userBookings) {
       if (b.bookingId == bookingId) {
         target = b;
         break;
+      }
+    }
+    if (target == null) {
+      for (final b in _driverBookings) {
+        if (b.bookingId == bookingId) {
+          target = b;
+          break;
+        }
       }
     }
     if (target == null) {
@@ -114,10 +125,11 @@ class BookingProvider with ChangeNotifier {
             break;
           }
         }
+        if (target != null) break;
       }
     }
 
-    if (target != null && target.otp.trim() == enteredOtp.trim()) {
+    if (target != null && _bookingService.verifyBookingOtp(target, enteredOtp)) {
       await _bookingService.updateBookingStatus(bookingId, 'in_progress');
       _updateLocalBookingStatus(bookingId, 'in_progress');
       notifyListeners();

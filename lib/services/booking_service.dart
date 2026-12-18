@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/platform_storage.dart';
 import '../models/booking_model.dart';
+import '../models/ride_model.dart';
 import '../core/system_design.dart';
 
 class OtpLockedException implements Exception {
@@ -16,6 +19,9 @@ class OtpLockedException implements Exception {
 
 class BookingService {
   final FirebaseFirestore? firestore;
+  final FirebaseAuth? firebaseAuth;
+  final http.Client _httpClient;
+  final bool _enableRemoteRest;
   final List<BookingModel> _localBookings = [];
 
   // Top System Design Components
@@ -27,108 +33,215 @@ class BookingService {
   final OtpBruteForceGuard otpGuard = OtpBruteForceGuard();
   final IdempotencyManager idempotencyManager = IdempotencyManager();
 
-  static const String _projectId = 'commuteshare-f5297';
-  static const String _apiKey = 'AIzaSyBqebWLFmez9WAew2CMJlT3Bgnbvx2liMk';
-  static const String _baseUrl =
-      'https://firestore.googleapis.com/v1/projects/$_projectId/databases/(default)/documents/bookings';
+  static const String _storageKey = 'cs_local_bookings';
 
-  BookingService({this.firestore}) {
+  String get _baseUrl => FirebaseConfig.collectionUrl('bookings');
+  String get _apiKey => FirebaseConfig.apiKey;
+
+  BookingService({
+    this.firestore,
+    this.firebaseAuth,
+    http.Client? httpClient,
+    bool? enableRemoteRest,
+  })  : _httpClient = httpClient ?? http.Client(),
+        _enableRemoteRest =
+            enableRemoteRest ?? (firebaseAuth != null || httpClient != null) {
     _loadBookingsFromStorage();
   }
 
-  void _loadBookingsFromStorage() {
+  /// Hydrates persisted bookings from SharedPreferences on non-web platforms.
+  Future<void> hydrateFromDisk() async {
     if (kIsWeb) {
-      try {
-        final raw = PlatformStorage.getItem('cs_local_bookings');
-        if (raw != null && raw.isNotEmpty) {
-          final List<dynamic> decoded = jsonDecode(raw);
-          for (final item in decoded) {
-            final b = BookingModel.fromMap(Map<String, dynamic>.from(item));
-            final idx = _localBookings.indexWhere((x) => x.bookingId == b.bookingId);
-            if (idx == -1) {
-              _localBookings.add(b);
-            } else {
-              _localBookings[idx] = b;
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('Error loading bookings from storage: $e');
+      _loadBookingsFromStorage();
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_storageKey);
+      if (raw != null && raw.isNotEmpty) {
+        _mergeBookingsJson(raw);
       }
+    } catch (e) {
+      debugPrint('Error hydrating bookings on mobile: $e');
+    }
+  }
+
+  void _mergeBookingsJson(String raw) {
+    final List<dynamic> decoded = jsonDecode(raw);
+    for (final item in decoded) {
+      final b = BookingModel.fromMap(Map<String, dynamic>.from(item));
+      _upsertLocalBooking(b, preserveLocalOtp: true);
+    }
+  }
+
+  void _upsertLocalBooking(BookingModel incoming, {bool preserveLocalOtp = true}) {
+    final idx = _localBookings.indexWhere((x) => x.bookingId == incoming.bookingId);
+    if (idx == -1) {
+      _localBookings.add(incoming);
+    } else {
+      final existing = _localBookings[idx];
+      final resolvedOtp = preserveLocalOtp &&
+              incoming.otp == '****' &&
+              existing.otp != '****'
+          ? existing.otp
+          : incoming.otp;
+      _localBookings[idx] = incoming.copyWith(otp: resolvedOtp);
+    }
+  }
+
+  void _loadBookingsFromStorage() {
+    if (!kIsWeb) return;
+    try {
+      final raw = PlatformStorage.getItem(_storageKey);
+      if (raw != null && raw.isNotEmpty) {
+        _mergeBookingsJson(raw);
+      }
+    } catch (e) {
+      debugPrint('Error loading bookings from storage: $e');
     }
   }
 
   void _persistBookingsToStorage() {
-    if (kIsWeb) {
-      try {
-        final data = _localBookings.map((b) => b.toMap()).toList();
-        PlatformStorage.setItem('cs_local_bookings', jsonEncode(data));
-      } catch (e) {
-        debugPrint('Error saving bookings to storage: $e');
+    try {
+      final data = _localBookings.map((b) => b.toMap()).toList();
+      final encoded = jsonEncode(data);
+      if (kIsWeb) {
+        PlatformStorage.setItem(_storageKey, encoded);
+      } else {
+        SharedPreferences.getInstance().then((prefs) {
+          prefs.setString(_storageKey, encoded);
+        }).catchError((_) {});
       }
+    } catch (e) {
+      debugPrint('Error saving bookings to storage: $e');
     }
   }
 
   List<BookingModel> get localBookings => List.unmodifiable(_localBookings);
 
-  Stream<List<BookingModel>> get bookingsStream {
-    return Stream.periodic(const Duration(seconds: 3))
-        .asyncMap((_) => getAllBookings());
+  /// Real-time Firestore snapshot listener scoped by [userId] when [firestore]
+  /// is initialized; otherwise returns a conservative fallback stream.
+  Stream<List<BookingModel>> watchBookingsForUser(String userId) {
+    final db = firestore;
+    if (db != null && userId.isNotEmpty) {
+      return db
+          .collection('bookings')
+          .where('passengerId', isEqualTo: userId)
+          .snapshots()
+          .map((snapshot) {
+        for (final d in snapshot.docs) {
+          _upsertLocalBooking(BookingModel.fromMap(d.data(), docId: d.id));
+        }
+        _persistBookingsToStorage();
+        return _localBookings
+            .where((b) => b.passengerId == userId)
+            .toList()
+          ..sort((a, b) => b.bookedAt.compareTo(a.bookedAt));
+      });
+    }
+    if (!_enableRemoteRest) {
+      return Stream.value(_localBookings.where((b) => b.passengerId == userId).toList());
+    }
+    return Stream.periodic(const Duration(seconds: 15))
+        .asyncMap((_) => getUserBookings(userId));
   }
 
-  /// Get ALL bookings merging live Firestore REST + local storage.
-  /// Driver manifests and passenger trips use this to update in real time.
+  Stream<List<BookingModel>> get bookingsStream {
+    final uid = firebaseAuth?.currentUser?.uid ?? '';
+    final db = firestore;
+    if (db != null && uid.isNotEmpty) {
+      return watchBookingsForUser(uid);
+    }
+    if (!_enableRemoteRest) {
+      return Stream.value(List<BookingModel>.from(_localBookings));
+    }
+    return Stream.periodic(const Duration(seconds: 15))
+        .asyncMap((_) => uid.isNotEmpty ? getUserBookings(uid) : getAllBookings());
+  }
+
+  Future<List<BookingModel>> _runScopedRestQuery({
+    required String fieldPath,
+    required String value,
+    bool redactOtp = false,
+  }) async {
+    final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+    final queryBody = {
+      'structuredQuery': {
+        'from': [
+          {'collectionId': 'bookings'}
+        ],
+        'where': {
+          'fieldFilter': {
+            'field': {'fieldPath': fieldPath},
+            'op': 'EQUAL',
+            'value': {'stringValue': value},
+          }
+        }
+      }
+    };
+    final resp = await _httpClient.post(
+      Uri.parse('${FirebaseConfig.queryUrl()}?key=$_apiKey'),
+      headers: headers,
+      body: jsonEncode(queryBody),
+    );
+    if (resp.statusCode >= 400) {
+      throw FirestoreHttpException(
+        statusCode: resp.statusCode,
+        body: resp.body,
+        operation: 'runScopedRestQuery($fieldPath)',
+      );
+    }
+    final decoded = jsonDecode(resp.body) as List<dynamic>;
+    final fetched = <BookingModel>[];
+    for (final row in decoded) {
+      final doc = (row as Map<String, dynamic>)['document'] as Map<String, dynamic>?;
+      if (doc != null) {
+        final b = _firestoreDocToBooking(doc, redactOtp: redactOtp);
+        if (b != null) {
+          _upsertLocalBooking(b, preserveLocalOtp: !redactOtp);
+          fetched.add(b);
+        }
+      }
+    }
+    _persistBookingsToStorage();
+    return fetched;
+  }
+
+  /// Get local + live bookings (scoped by authenticated UID when available).
   Future<List<BookingModel>> getAllBookings() async {
     _loadBookingsFromStorage();
 
-    // 1. Fetch live from Cloud Firestore REST
-    try {
-      final resp = await http.get(Uri.parse('$_baseUrl?key=$_apiKey'));
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        final docs = data['documents'] as List<dynamic>? ?? [];
-        for (final d in docs) {
-          final b = _firestoreDocToBooking(d as Map<String, dynamic>);
-          if (b != null) {
-            final idx = _localBookings.indexWhere((x) => x.bookingId == b.bookingId);
-            if (idx == -1) {
-              _localBookings.add(b);
-            } else {
-              _localBookings[idx] = b;
-            }
-          }
+    final uid = firebaseAuth?.currentUser?.uid;
+    final db = firestore;
+    if (db != null && uid != null && uid.isNotEmpty) {
+      try {
+        final snapshot = await db
+            .collection('bookings')
+            .where('passengerId', isEqualTo: uid)
+            .get();
+        for (final d in snapshot.docs) {
+          _upsertLocalBooking(BookingModel.fromMap(d.data(), docId: d.id));
         }
         _persistBookingsToStorage();
+      } catch (e) {
+        debugPrint('Scoped getAllBookings SDK error: $e');
       }
-    } catch (e) {
-      debugPrint('Error in getAllBookings: $e');
-    }
-
-    // 2. Firestore SDK fallback
-    final db = firestore;
-    if (db != null) {
+    } else if (_enableRemoteRest && uid != null && uid.isNotEmpty) {
       try {
-        final snapshot = await db.collection('bookings').get();
-        if (snapshot.docs.isNotEmpty) {
-          for (final d in snapshot.docs) {
-            final b = BookingModel.fromMap(d.data(), docId: d.id);
-            final idx = _localBookings.indexWhere((x) => x.bookingId == b.bookingId);
-            if (idx == -1) {
-              _localBookings.add(b);
-            } else {
-              _localBookings[idx] = b;
-            }
-          }
-          _persistBookingsToStorage();
-        }
-      } catch (_) {}
+        await _runScopedRestQuery(fieldPath: 'passengerId', value: uid);
+      } catch (e) {
+        debugPrint('Scoped getAllBookings REST error: $e');
+      }
     }
 
     _localBookings.sort((a, b) => b.bookedAt.compareTo(a.bookedAt));
     return List<BookingModel>.from(_localBookings);
   }
 
-  Map<String, dynamic> _bookingToFirestoreRest(BookingModel b) {
+  Map<String, dynamic> _bookingToFirestoreRest(
+    BookingModel b, {
+    bool storePlainOtp = false,
+  }) {
     final fields = <String, dynamic>{
       'bookingId': {'stringValue': b.bookingId},
       'rideId': {'stringValue': b.rideId},
@@ -144,15 +257,21 @@ class BookingService {
       'totalPrice': {'doubleValue': b.totalPrice},
       'status': {'stringValue': b.status},
       'bookedAt': {'stringValue': b.bookedAt.toIso8601String()},
-      'otp': {'stringValue': b.otp},
+      'otpHash': {'stringValue': b.otpHash},
     };
+    if (storePlainOtp && b.otp != '****') {
+      fields['otp'] = {'stringValue': b.otp};
+    }
     if (b.rating != null) {
       fields['rating'] = {'doubleValue': b.rating};
     }
     return {'fields': fields};
   }
 
-  BookingModel? _firestoreDocToBooking(Map<String, dynamic> doc) {
+  BookingModel? _firestoreDocToBooking(
+    Map<String, dynamic> doc, {
+    bool redactOtp = false,
+  }) {
     try {
       final fields = doc['fields'] as Map<String, dynamic>? ?? {};
       String getString(String key, [String def = '']) =>
@@ -174,8 +293,10 @@ class BookingService {
 
       final docPath = doc['name'] as String? ?? '';
       final docId = docPath.split('/').last;
+      final storedOtp = getString('otp');
+      final storedHash = getString('otpHash');
 
-      return BookingModel(
+      final model = BookingModel(
         bookingId: getString('bookingId', docId),
         rideId: getString('rideId'),
         driverId: getString('driverId'),
@@ -193,8 +314,14 @@ class BookingService {
         bookedAt:
             DateTime.tryParse(getString('bookedAt')) ?? DateTime.now(),
         rating: fields.containsKey('rating') ? getDouble('rating', 0.0) : null,
-        otp: getString('otp', BookingModel.generateFallbackOtp(docId)),
+        otp: redactOtp
+            ? '****'
+            : (storedOtp.isNotEmpty
+                ? storedOtp
+                : (storedHash.isNotEmpty ? '****' : BookingModel.generateFallbackOtp(docId))),
+        otpHash: storedHash.isNotEmpty ? storedHash : null,
       );
+      return model;
     } catch (e) {
       debugPrint('Error parsing firestore booking doc: $e');
       return null;
@@ -215,50 +342,75 @@ class BookingService {
   }
 
   Future<BookingModel> _createBookingInternal(BookingModel booking) async {
-    // 1. Post to Cloud Firestore REST protected by Circuit Breaker
-    try {
-      await firestoreCircuitBreaker.execute(() async {
-        final url = '$_baseUrl/${booking.bookingId}?key=$_apiKey';
-        final body = jsonEncode(_bookingToFirestoreRest(booking));
-        final resp = await http.patch(
-          Uri.parse(url),
-          headers: {'Content-Type': 'application/json'},
-          body: body,
-        );
-        if (resp.statusCode >= 500) {
-          throw Exception('Firestore 5xx Server Error: ${resp.statusCode}');
-        }
-      });
-      debugPrint('Created booking in Cloud Firestore: ${booking.bookingId}');
-    } catch (e) {
-      debugPrint('Error saving booking to Cloud Firestore: $e');
-      // Offline outbox queue fallback for guaranteed eventual consistency
-      OfflineOutboxQueue().enqueue(
-        type: 'create_booking',
-        payload: booking.toMap(),
-      );
-    }
-
-    // 2. Firestore SDK fallback
     final db = firestore;
     if (db != null) {
+      // Atomic Firestore Transaction: verify & decrement seats + write booking doc
+      await db.runTransaction((tx) async {
+        final rideRef = db.collection('rides').doc(booking.rideId);
+        final rideSnap = await tx.get(rideRef);
+        if (rideSnap.exists && rideSnap.data() != null) {
+          final ride = RideModel.fromMap(rideSnap.data()!, docId: rideSnap.id);
+          if (ride.status != 'scheduled' || ride.availableSeats < booking.seatsBooked) {
+            throw StateError('Insufficient seats remaining on ride ${booking.rideId}');
+          }
+          tx.update(rideRef, {
+            'availableSeats': ride.availableSeats - booking.seatsBooked,
+          });
+        }
+        tx.set(
+          db.collection('bookings').doc(booking.bookingId),
+          booking.toMap(includePlainOtp: false),
+        );
+      });
+    } else if (_enableRemoteRest) {
       try {
-        await db.collection('bookings').doc(booking.bookingId).set(booking.toMap());
-      } catch (_) {}
+        await firestoreCircuitBreaker.execute(() async {
+          final url = '$_baseUrl/${booking.bookingId}?key=$_apiKey';
+          final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+          final body = jsonEncode(_bookingToFirestoreRest(booking, storePlainOtp: false));
+          final resp = await _httpClient.patch(
+            Uri.parse(url),
+            headers: headers,
+            body: body,
+          );
+          if (resp.statusCode >= 400 && resp.statusCode < 500) {
+            throw FirestoreHttpException(
+              statusCode: resp.statusCode,
+              body: resp.body,
+              operation: 'createBooking',
+            );
+          }
+          if (resp.statusCode >= 500) {
+            throw FirestoreHttpException(
+              statusCode: resp.statusCode,
+              body: resp.body,
+              operation: 'createBooking',
+            );
+          }
+        });
+      } on FirestoreHttpException catch (e) {
+        if (e.isClientError) rethrow; // Do NOT mask 4xx (e.g. 403/400/409) as local success!
+        await OfflineOutboxQueue().enqueue(
+          type: 'create_booking',
+          payload: booking.toMap(),
+        );
+      } catch (e) {
+        debugPrint('Network/Circuit failure saving booking, queued in outbox: $e');
+        await OfflineOutboxQueue().enqueue(
+          type: 'create_booking',
+          payload: booking.toMap(),
+        );
+      }
     }
 
-    final idx = _localBookings.indexWhere((x) => x.bookingId == booking.bookingId);
-    if (idx == -1) {
-      _localBookings.insert(0, booking);
-    } else {
-      _localBookings[idx] = booking;
-    }
+    _upsertLocalBooking(booking, preserveLocalOtp: true);
     _persistBookingsToStorage();
     return booking;
   }
 
-  /// Verifies booking OTP with Brute-Force Rate Limiting Guard
+  /// Verifies booking OTP against its SHA-256 [otpHash] with brute-force lockout protection.
   bool verifyBookingOtp(BookingModel booking, String enteredOtp) {
+    final trimmed = enteredOtp.trim();
     if (otpGuard.isLocked(booking.bookingId)) {
       final remaining = otpGuard.getRemainingLockoutSeconds(booking.bookingId);
       throw OtpLockedException(
@@ -266,7 +418,11 @@ class BookingService {
       );
     }
 
-    final isValid = booking.verifyOtp(enteredOtp);
+    if (trimmed.length != 4) {
+      return false;
+    }
+
+    final isValid = booking.verifyOtp(trimmed);
     if (isValid) {
       otpGuard.recordSuccess(booking.bookingId);
       return true;
@@ -276,50 +432,89 @@ class BookingService {
     }
   }
 
+  /// Scoped passenger query (only fetches bookings belonging to [passengerId]).
   Future<List<BookingModel>> getUserBookings(String passengerId) async {
-    final all = await getAllBookings();
-    return all.where((b) => b.passengerId == passengerId).toList();
+    _loadBookingsFromStorage();
+    final db = firestore;
+    if (db != null) {
+      try {
+        final snapshot = await db
+            .collection('bookings')
+            .where('passengerId', isEqualTo: passengerId)
+            .get();
+        for (final d in snapshot.docs) {
+          _upsertLocalBooking(BookingModel.fromMap(d.data(), docId: d.id));
+        }
+        _persistBookingsToStorage();
+      } catch (e) {
+        debugPrint('Error querying passenger bookings: $e');
+      }
+    } else if (_enableRemoteRest) {
+      try {
+        await _runScopedRestQuery(
+          fieldPath: 'passengerId',
+          value: passengerId,
+          redactOtp: false,
+        );
+      } catch (e) {
+        debugPrint('REST scoped passenger query error: $e');
+      }
+    }
+
+    return _localBookings
+        .where((b) => b.passengerId == passengerId)
+        .toList()
+      ..sort((a, b) => b.bookedAt.compareTo(a.bookedAt));
   }
 
   Future<bool> cancelBooking(String bookingId) async {
-    try {
-      final url = '$_baseUrl/$bookingId?updateMask.fieldPaths=status&key=$_apiKey';
-      final updateDoc = {
-        'fields': {
-          'status': {'stringValue': 'cancelled'}
-        }
-      };
-      await http.patch(
-        Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(updateDoc),
-      );
-    } catch (_) {}
-
-    final index = _localBookings.indexWhere((b) => b.bookingId == bookingId);
-    if (index != -1) {
-      _localBookings[index] = _localBookings[index].copyWith(status: 'cancelled');
-      _persistBookingsToStorage();
-      return true;
-    }
-    return false;
+    return updateBookingStatus(bookingId, 'cancelled');
   }
 
   Future<bool> updateBookingStatus(String bookingId, String newStatus) async {
-    try {
-      final url = '$_baseUrl/$bookingId?updateMask.fieldPaths=status&key=$_apiKey';
-      final updateDoc = {
-        'fields': {
-          'status': {'stringValue': newStatus}
+    final db = firestore;
+    if (db != null) {
+      await db.collection('bookings').doc(bookingId).update({'status': newStatus});
+    } else if (_enableRemoteRest) {
+      try {
+        final url = '$_baseUrl/$bookingId?updateMask.fieldPaths=status&key=$_apiKey';
+        final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+        final updateDoc = {
+          'fields': {
+            'status': {'stringValue': newStatus}
+          }
+        };
+        final resp = await _httpClient.patch(
+          Uri.parse(url),
+          headers: headers,
+          body: jsonEncode(updateDoc),
+        );
+        if (resp.statusCode >= 400 && resp.statusCode < 500) {
+          throw FirestoreHttpException(
+            statusCode: resp.statusCode,
+            body: resp.body,
+            operation: 'updateBookingStatus',
+          );
         }
-      };
-      await http.patch(
-        Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(updateDoc),
-      );
-    } catch (e) {
-      debugPrint('Error updating booking status in Cloud Firestore: $e');
+        if (resp.statusCode >= 500) {
+          throw FirestoreHttpException(
+            statusCode: resp.statusCode,
+            body: resp.body,
+            operation: 'updateBookingStatus',
+          );
+        }
+      } on FirestoreHttpException catch (e) {
+        if (e.isClientError) rethrow;
+        await OfflineOutboxQueue().enqueue(
+          type: 'update_booking_status',
+          payload: {'bookingId': bookingId, 'status': newStatus},
+        );
+      } catch (_) {
+        await OfflineOutboxQueue().enqueue(
+          type: 'update_booking_status',
+          payload: {'bookingId': bookingId, 'status': newStatus},
+        );
+      }
     }
 
     final index = _localBookings.indexWhere((b) => b.bookingId == bookingId);
@@ -328,7 +523,7 @@ class BookingService {
       _persistBookingsToStorage();
       return true;
     }
-    return true;
+    return false;
   }
 
   Future<void> completeRideBookings(String rideId) async {
@@ -340,90 +535,214 @@ class BookingService {
     }
   }
 
-  /// Get all bookings for a specific ride (used by driver to see who booked)
+  /// Scoped query for bookings on [rideId] (redacts plaintext OTP for driver safety).
   Future<List<BookingModel>> getBookingsForRide(String rideId) async {
-    final all = await getAllBookings();
-    return all.where((b) => b.rideId == rideId && b.status != 'cancelled').toList();
+    _loadBookingsFromStorage();
+    final db = firestore;
+    if (db != null) {
+      try {
+        final snapshot = await db
+            .collection('bookings')
+            .where('rideId', isEqualTo: rideId)
+            .get();
+        for (final d in snapshot.docs) {
+          _upsertLocalBooking(
+            BookingModel.fromMap(d.data(), docId: d.id).redactedForDriver(),
+            preserveLocalOtp: true,
+          );
+        }
+        _persistBookingsToStorage();
+      } catch (e) {
+        debugPrint('Error loading ride bookings: $e');
+      }
+    } else if (_enableRemoteRest) {
+      try {
+        await _runScopedRestQuery(
+          fieldPath: 'rideId',
+          value: rideId,
+          redactOtp: true,
+        );
+      } catch (e) {
+        debugPrint('REST ride bookings query error: $e');
+      }
+    }
+
+    return _localBookings
+        .where((b) => b.rideId == rideId && b.status != 'cancelled')
+        .toList();
   }
 
-  /// Get all bookings for a specific driver
+  /// Scoped query for all bookings belonging to [driverId] (plaintext OTP redacted).
   Future<List<BookingModel>> getBookingsForDriver(String driverId) async {
-    final all = await getAllBookings();
-    return all.where((b) => b.driverId == driverId && b.status != 'cancelled').toList();
+    _loadBookingsFromStorage();
+    final db = firestore;
+    if (db != null) {
+      try {
+        final snapshot = await db
+            .collection('bookings')
+            .where('driverId', isEqualTo: driverId)
+            .get();
+        for (final d in snapshot.docs) {
+          _upsertLocalBooking(
+            BookingModel.fromMap(d.data(), docId: d.id).redactedForDriver(),
+            preserveLocalOtp: true,
+          );
+        }
+        _persistBookingsToStorage();
+      } catch (e) {
+        debugPrint('Error loading driver bookings: $e');
+      }
+    } else if (_enableRemoteRest) {
+      try {
+        await _runScopedRestQuery(
+          fieldPath: 'driverId',
+          value: driverId,
+          redactOtp: true,
+        );
+      } catch (e) {
+        debugPrint('REST driver bookings query error: $e');
+      }
+    }
+
+    return _localBookings
+        .where((b) => b.driverId == driverId && b.status != 'cancelled')
+        .toList();
   }
 
   /// Rate a booking (passenger rates the trip)
   Future<bool> rateBooking(String bookingId, double rating, [String? driverId]) async {
-    try {
-      final url = '$_baseUrl/$bookingId?updateMask.fieldPaths=rating&updateMask.fieldPaths=status&key=$_apiKey';
+    if (firestore != null) {
+      await firestore!.collection('bookings').doc(bookingId).update({
+        'rating': rating,
+        'status': 'completed',
+      });
+    } else if (_enableRemoteRest) {
+      final url =
+          '$_baseUrl/$bookingId?updateMask.fieldPaths=rating&updateMask.fieldPaths=status&key=$_apiKey';
+      final headers = await FirebaseConfig.authHeaders(firebaseAuth);
       final updateDoc = {
         'fields': {
           'rating': {'doubleValue': rating},
           'status': {'stringValue': 'completed'},
         }
       };
-      final resp = await http.patch(
+      final resp = await _httpClient.patch(
         Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
+        headers: headers,
         body: jsonEncode(updateDoc),
       );
-      debugPrint('Rate booking response: ${resp.statusCode}');
-
-      if (driverId != null && driverId.isNotEmpty) {
-        final driverBookings = await getBookingsForDriver(driverId);
-        final ratings = driverBookings
-            .where((b) => b.rating != null)
-            .map((b) => b.rating!)
-            .toList();
-        if (!ratings.contains(rating)) ratings.add(rating);
-        final avg = ratings.isEmpty ? rating : (ratings.reduce((a, b) => a + b) / ratings.length);
-        await updateDriverRating(driverId, avg, driverBookings.length);
-      }
-
-      final idx = _localBookings.indexWhere((b) => b.bookingId == bookingId);
-      if (idx != -1) {
-        _localBookings[idx] = _localBookings[idx].copyWith(
-          rating: rating,
-          status: 'completed',
+      if (resp.statusCode >= 400) {
+        throw FirestoreHttpException(
+          statusCode: resp.statusCode,
+          body: resp.body,
+          operation: 'rateBooking',
         );
-        _persistBookingsToStorage();
       }
-
-      return resp.statusCode == 200 || idx != -1;
-    } catch (e) {
-      debugPrint('Error rating booking: $e');
-      final idx = _localBookings.indexWhere((b) => b.bookingId == bookingId);
-      if (idx != -1) {
-        _localBookings[idx] = _localBookings[idx].copyWith(
-          rating: rating,
-          status: 'completed',
-        );
-        _persistBookingsToStorage();
-        return true;
-      }
-      return false;
     }
+
+    if (driverId != null && driverId.isNotEmpty) {
+      final driverBookings = await getBookingsForDriver(driverId);
+      final ratings = driverBookings
+          .where((b) => b.rating != null)
+          .map((b) => b.rating!)
+          .toList();
+      if (!ratings.contains(rating)) ratings.add(rating);
+      final avg = ratings.isEmpty
+          ? rating
+          : (ratings.reduce((a, b) => a + b) / ratings.length);
+      await updateDriverRating(driverId, avg, driverBookings.length);
+    }
+
+    final idx = _localBookings.indexWhere((b) => b.bookingId == bookingId);
+    if (idx != -1) {
+      _localBookings[idx] = _localBookings[idx].copyWith(
+        rating: rating,
+        status: 'completed',
+      );
+      _persistBookingsToStorage();
+      return true;
+    }
+    return false;
   }
 
   /// Update driver's average rating in Firestore users collection
-  Future<void> updateDriverRating(String driverUid, double newAvgRating, int totalRides) async {
+  Future<void> updateDriverRating(
+    String driverUid,
+    double newAvgRating,
+    int totalRides,
+  ) async {
     try {
-      const usersBaseUrl = 'https://firestore.googleapis.com/v1/projects/$_projectId/databases/(default)/documents/users';
-      final url = '$usersBaseUrl/$driverUid?updateMask.fieldPaths=rating&updateMask.fieldPaths=totalRides&key=$_apiKey';
+      final usersBaseUrl = FirebaseConfig.collectionUrl('users');
+      final url =
+          '$usersBaseUrl/$driverUid?updateMask.fieldPaths=rating&updateMask.fieldPaths=totalRides&key=$_apiKey';
+      final headers = await FirebaseConfig.authHeaders(firebaseAuth);
       final updateDoc = {
         'fields': {
           'rating': {'doubleValue': newAvgRating},
           'totalRides': {'integerValue': totalRides.toString()},
         }
       };
-      await http.patch(
+      await _httpClient.patch(
         Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
+        headers: headers,
         body: jsonEncode(updateDoc),
       );
-      debugPrint('Updated driver $driverUid rating to $newAvgRating');
     } catch (e) {
       debugPrint('Error updating driver rating: $e');
+    }
+  }
+
+  /// Replays a single booking mutation from [OfflineOutboxQueue].
+  Future<bool> replayMutation(OutboxMutation mutation) async {
+    try {
+      switch (mutation.type) {
+        case 'create_booking':
+          final booking = BookingModel.fromMap(mutation.payload);
+          if (firestore != null) {
+            await firestore!
+                .collection('bookings')
+                .doc(booking.bookingId)
+                .set(booking.toMap(includePlainOtp: false));
+            return true;
+          }
+          if (!_enableRemoteRest) return true;
+          final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+          final resp = await _httpClient.patch(
+            Uri.parse('$_baseUrl/${booking.bookingId}?key=$_apiKey'),
+            headers: headers,
+            body: jsonEncode(_bookingToFirestoreRest(booking, storePlainOtp: false)),
+          );
+          return resp.statusCode >= 200 && resp.statusCode < 300;
+        case 'cancel_booking':
+        case 'update_booking_status':
+          final bookingId = mutation.payload['bookingId'] as String?;
+          final status = mutation.payload['status'] as String? ??
+              (mutation.type == 'cancel_booking' ? 'cancelled' : null);
+          if (bookingId == null || status == null) return false;
+          if (firestore != null) {
+            await firestore!
+                .collection('bookings')
+                .doc(bookingId)
+                .update({'status': status});
+            return true;
+          }
+          if (!_enableRemoteRest) return true;
+          final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+          final resp = await _httpClient.patch(
+            Uri.parse('$_baseUrl/$bookingId?updateMask.fieldPaths=status&key=$_apiKey'),
+            headers: headers,
+            body: jsonEncode({
+              'fields': {
+                'status': {'stringValue': status}
+              }
+            }),
+          );
+          return resp.statusCode >= 200 && resp.statusCode < 300;
+        default:
+          return false;
+      }
+    } catch (_) {
+      return false;
     }
   }
 }

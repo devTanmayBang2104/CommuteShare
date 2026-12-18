@@ -142,7 +142,7 @@ class _SearchRidesScreenState extends State<SearchRidesScreen> {
     }
   }
 
-  void _performSearch() {
+  Future<void> _performSearch() async {
     FocusScope.of(context).unfocus();
     setState(() => _activeField = null);
     final origin = _originController.text.trim();
@@ -171,25 +171,43 @@ class _SearchRidesScreenState extends State<SearchRidesScreen> {
       _hasSearched = true;
     });
 
-    context.read<RideProvider>().searchRides(
+    final rideProvider = context.read<RideProvider>();
+    await rideProvider.searchRides(
           origin: origin,
           destination: dest,
           date: _selectedDate,
         );
+    if (mounted && rideProvider.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(rideProvider.errorMessage!),
+          backgroundColor: AppTheme.error,
+        ),
+      );
+    }
   }
 
-  void _selectQuickRoute(String origin, String destination) {
+  Future<void> _selectQuickRoute(String origin, String destination) async {
     setState(() {
       _originController.text = origin;
       _destController.text = destination;
       _hasSearched = true;
       _activeField = null;
     });
-    context.read<RideProvider>().searchRides(
+    final rideProvider = context.read<RideProvider>();
+    await rideProvider.searchRides(
           origin: origin,
           destination: destination,
           date: _selectedDate,
         );
+    if (mounted && rideProvider.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(rideProvider.errorMessage!),
+          backgroundColor: AppTheme.error,
+        ),
+      );
+    }
   }
 
   void _pickDate() async {

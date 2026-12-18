@@ -18,13 +18,14 @@ import 'screens/passenger/ride_detail_screen.dart';
 import 'services/mock_data.dart';
 import 'utils/platform_storage.dart';
 import 'theme/app_theme.dart';
+import 'core/system_design.dart';
 
 const firebaseWebOptions = FirebaseOptions(
-  apiKey: 'AIzaSyBqebWLFmez9WAew2CMJlT3Bgnbvx2liMk',
-  appId: '1:743717963525:android:eb814c012d31e9a5bad96c',
-  messagingSenderId: '743717963525',
-  projectId: 'commuteshare-f5297',
-  storageBucket: 'commuteshare-f5297.firebasestorage.app',
+  apiKey: FirebaseConfig.apiKey,
+  appId: FirebaseConfig.appId,
+  messagingSenderId: FirebaseConfig.messagingSenderId,
+  projectId: FirebaseConfig.projectId,
+  storageBucket: FirebaseConfig.storageBucket,
 );
 
 void main() async {
@@ -46,8 +47,20 @@ void main() async {
 
   final authService = AuthService(firebaseAuth: firebaseAuth, firestore: firestore);
   await authService.initSession();
-  final rideService = RideService(firestore: firestore);
-  final bookingService = BookingService(firestore: firestore);
+  final rideService = RideService(
+    firestore: firestore,
+    firebaseAuth: firebaseAuth,
+  );
+  final bookingService = BookingService(
+    firestore: firestore,
+    firebaseAuth: firebaseAuth,
+  );
+  await rideService.hydrateFromDisk();
+  await bookingService.hydrateFromDisk();
+  OutboxSyncCoordinator(
+    rideService: rideService,
+    bookingService: bookingService,
+  ).start();
 
   runApp(
     MultiProvider(

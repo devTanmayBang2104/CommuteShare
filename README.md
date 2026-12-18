@@ -1,62 +1,63 @@
-# CommuteShare 🚗⚡
+# CommuteShare
 
-An enterprise-grade, cross-platform peer-to-peer carpooling and fuel-sharing platform built with Flutter. Engineered for regional intercity corridors (such as Mumbai–Pune, Pune–Latur, and Mumbai–Nashik) with OpenStreetMap geocoding, zero-knowledge OTP ride verification, and production-grade distributed system architectures.
+A cross-platform peer-to-peer intercity carpooling and fuel-sharing application built with Flutter, engineered for Indian highway corridors (Mumbai–Pune, Pune–Nashik, Mumbai–Nashik, Pune–Latur, and regional expressways) with OpenStreetMap Nominatim geocoding, SHA-256 boarding OTP verification, and client-side resilience patterns backed by Cloud Firestore rules and a Cloud Functions blueprint.
 
----
-
-## 🏛️ Top 5 Production-Grade System Design Concepts
-
-CommuteShare incorporates five core enterprise distributed system patterns to ensure high availability, financial/booking consistency, sub-millisecond query performance, and offline fault tolerance:
-
-### 1. 🛡️ Resilience: Circuit Breaker with Canary Probing & Jittered Backoff
-- **Pattern:** 3-state Circuit Breaker (`CLOSED` ➔ `OPEN` ➔ `HALF-OPEN`) protecting upstream Cloud Firestore REST and OpenStreetMap Nominatim endpoints.
-- **Fail-Fast & Fallback:** Trips to `OPEN` after threshold failures, immediately returning local fallback data without waiting for network timeouts.
-- **Full Jitter Exponential Backoff:** Randomizes retry intervals ($\text{Delay} = \text{UniformRandom}(0, \min(\text{MaxDelay}, \text{BaseDelay} \times 2^{\text{attempt}}))$) to prevent client retry thundering herds.
-
-### 2. 🔐 Data Integrity: Idempotency Key Management & Anti-Double-Booking
-- **Pattern:** Distributed Idempotency Manager utilizing UUIDv4 transaction keys.
-- **Atomic Concurrency Defense:** Prevents duplicate seat decrements, double charges, or concurrent booking race conditions when users retry requests on unstable mobile networks.
-- **Replay Cache:** Idempotent requests within the TTL window return the cached confirmation without triggering duplicate database side effects.
-
-### 3. ⚡ High-Throughput Performance: Multi-Tier Cache with Cache-Aside
-- **Pattern:** Tiered cache hierarchy combining **L1 In-Memory LRU Cache** (sub-millisecond access) and **L2 Durable Persistent Cache** (`PlatformStorage` / IndexedDB).
-- **Cache-Aside Strategy:** Read L1 $\rightarrow$ Read L2 $\rightarrow$ Database Fetch $\rightarrow$ Write-through to L1 & L2.
-- **Targeted Cache Invalidation:** Real-time eviction of affected route keys upon ride publishing, seat reservations, or status changes to maintain cache coherence.
-
-### 4. 📦 Eventual Consistency: Transactional Offline Outbox Queue (WAL)
-- **Pattern:** Write-Ahead Log (WAL) client outbox pattern for highway cellular dead zones (e.g., Western Ghats expressway tunnels).
-- **Guaranteed Delivery:** Local mutations (seat bookings, status updates, OTP verifications) are stored in durable persistent storage before network dispatch.
-- **FIFO Replay:** When connectivity resumes, a background dispatcher processes queued mutations in strict chronological sequence with retry backoff.
-
-### 5. 🚦 Security & Availability: Token Bucket Rate Limiting & OTP Brute-Force Guard
-- **Pattern:** Token Bucket algorithm with fractional replenishment over time, defending search APIs against automated scraping while accommodating natural user bursts.
-- **Anti-Brute-Force Security:** Tracks failed boarding OTP verification attempts. Enforces an exponential 5-minute lockout after 3 consecutive failures, completely eliminating 4-digit PIN enumeration attacks.
+> **Architecture Note:** CommuteShare is a portfolio engineering project. Several external integrations (UIDAI/RTO KYC format checks, corridor telemetry feeds, FASTag/fuel estimates, and demo fallback accounts when Firebase Auth is not configured) run as simulated client-side modules rather than live government or payment APIs. See [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) for the exact client/server trust boundary.
 
 ---
 
-## 🌟 Key Application Features
+## Core Resilience & Concurrency Patterns
 
-- **BlaBlaCar-Style Search UI:** Clean, distraction-free search interface with origin, destination, date, and seat counter.
-- **OpenStreetMap & Nominatim Geocoding:** Live address and landmark autocompletion without proprietary mapping API costs.
-- **Zero-Knowledge Boarding OTP:** Passengers receive a secure 4-digit physical presence verification code upon booking confirmation.
-- **Trip Lifecycle Management:** State progression machine (`scheduled` ➔ `ongoing` ➔ `completed`) with post-trip driver ratings and feedback.
-- **Responsive Navigation:** Universal desktop top-navigation bar with 1-tap role switcher pill (`[ 👤 Passenger | 🚗 Driver ]`) and mobile bottom navigation bar.
+CommuteShare wires client-side resilience and concurrency primitives directly into its Flutter service layer (`lib/core/`):
+
+### 1. Resilience: Circuit Breaker with Canary Probing & Jittered Backoff
+- **Pattern:** 3-state Circuit Breaker (`CLOSED` ➔ `OPEN` ➔ `HALF-OPEN`) wrapping Cloud Firestore REST and OpenStreetMap Nominatim requests.
+- **Fail-Fast & Fallback:** Trips to `OPEN` after consecutive upstream failures, using Full Jitter exponential backoff to avoid synchronized client retry spikes.
+
+### 2. Data Integrity: Idempotency Keys & Atomic Seat Transactions
+- **Pattern:** UUIDv4 `IdempotencyManager` deduplicating rapid user retries, paired with atomic seat decrements in `RideService.bookSeats`.
+- **Atomic Concurrency Guard:** Uses `FirebaseFirestore.runTransaction` when the Firestore SDK is attached, and an in-process per-ride async lock plus Firestore REST `documents:commit` with `updateTime` optimistic concurrency preconditions (`409` conflict rejection) over REST.
+- **Strict HTTP Error Semantics:** Both 4xx client/permission errors (`401`/`403`/`409`) and 5xx server failures throw `FirestoreHttpException` instead of silently succeeding locally; only transient 5xx/network failures are queued to the offline outbox.
+
+### 3. Multi-Tier Cache with Cache-Aside & Targeted Invalidation
+- **Pattern:** L1 in-memory LRU cache + L2 persistent local cache (`PlatformStorage` on Web / `SharedPreferences` on mobile & desktop).
+- **Targeted Invalidation:** `RideService` clears search cache entries on every ride creation, seat booking, or status mutation.
+
+### 4. Eventual Consistency: Transactional Offline Outbox (`OutboxSyncCoordinator`)
+- **Pattern:** Client Write-Ahead Log (`OfflineOutboxQueue`) persisted to Web `PlatformStorage` or mobile/desktop `SharedPreferences`.
+- **Active FIFO Replay:** `OutboxSyncCoordinator` starts in `main.dart`, listens to `AppLifecycleState.resumed`, and periodically drains queued `post_ride`, `update_ride_status`, `create_booking`, `cancel_booking`, and `update_booking_status` mutations in FIFO order across `RideService` and `BookingService`.
+
+### 5. Availability & Boarding Security: Token Bucket Rate Limiter & Hashed OTP Guard
+- **Enforced Rate Limiting:** `RideService.searchRides` enforces `searchRateLimiter.tryAcquire()`, throwing `RateLimitExceededException` when burst quota (`15` requests) is exceeded and surfacing the error in `SearchRidesScreen`.
+- **SHA-256 OTP Verification & Brute-Force Guard:** `BookingModel` stores per-booking salted SHA-256 digests (`OtpCrypto.hashBookingOtp`), generates fallback PINs with `Random.secure()`, redacts plaintext OTPs from driver manifests (`redactedForDriver()`), and locks verification via `OtpBruteForceGuard` for 5 minutes after 3 consecutive invalid 4-digit guesses.
+- **Server-Side Enforcement Blueprint:** [firestore.rules](firestore.rules) scopes bookings to `passengerId`/`driverId` and blocks drivers from modifying OTP fields, while [firebase/functions/index.js](firebase/functions/index.js) provides an authoritative Cloud Function for server-side OTP verification and lockout.
 
 ---
 
-## 🏗️ Tech Stack
+## Key Application Features
+
+- **Route Search & Matching:** Intercity corridor search with origin, destination, date, seat counter, and weighted route-matching recommendations.
+- **OpenStreetMap & Nominatim Geocoding:** Address and landmark autocomplete without proprietary map SDK lock-in.
+- **Boarding OTP Verification:** Passengers receive a 4-digit boarding PIN at checkout; drivers verify passengers against the hashed digest.
+- **Trip Lifecycle Management:** State machine progression (`scheduled` ➔ `ongoing` ➔ `completed`) with post-trip ratings and review aggregation.
+- **Highway Corridor & Food Pitstops:** Verified regional expressway stops, EV charging filters, fuel-split & FASTag toll breakdown, and simulated commuter pass tiers.
+- **Simulated Driver Trust Score (Demo):** Regex/format checks for Indian DL, RC, and masked Aadhaar UI paired with a deterministic Trust Score rubric (`TrustVerificationService`).
+
+---
+
+## Tech Stack
 
 - **Framework:** Flutter 3.x (Web, Android, iOS, Desktop)
 - **Language:** Dart 3.x (Sound null safety)
-- **State Management:** Provider
-- **Cloud Backend:** Google Cloud Firestore (REST API & Real-time SDK)
-- **Authentication:** Firebase Authentication
-- **Geocoding:** OpenStreetMap Nominatim API
-- **Design System:** Material 3 with Plus Jakarta Sans typography
+- **State Management:** Provider (`AuthProvider`, `RideProvider`, `BookingProvider`)
+- **Cloud Backend:** Cloud Firestore (real-time `.snapshots()` listeners + authenticated REST with Bearer ID tokens)
+- **Authentication:** Firebase Authentication (with opt-in demo accounts when Firebase is unavailable locally)
+- **Configuration:** Compile-time environment overrides via `FirebaseConfig` (`--dart-define=FIREBASE_API_KEY=...`)
+- **CI:** GitHub Actions (`.github/workflows/ci.yml`) running `flutter analyze` and `flutter test`
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
 ### Prerequisites
 - [Flutter SDK](https://docs.flutter.dev/get-started/install) (v3.19.0+)
@@ -64,82 +65,31 @@ CommuteShare incorporates five core enterprise distributed system patterns to en
 
 ### Installation & Run
 
-1. **Clone the repository:**
+1. **Clone and install dependencies:**
    ```bash
    git clone https://github.com/devTanmayBang2104/CommuteShare.git
    cd CommuteShare
-   ```
-
-2. **Install dependencies:**
-   ```bash
    flutter pub get
    ```
 
-3. **Run on Web:**
+2. **Run with optional Firebase environment overrides:**
    ```bash
-   flutter run -d chrome
+   flutter run -d chrome --dart-define=FIREBASE_API_KEY=your_api_key
    ```
 
-4. **Run on Android / Physical Device:**
+3. **Run static analysis and tests:**
    ```bash
-   flutter run
+   flutter analyze --no-fatal-infos
+   flutter test
+   ```
+
+4. **Optional E2E Selenium Smoke Suite (for built web target):**
+   ```bash
+   python test/selenium/test_selenium_suite.py
    ```
 
 ---
 
-## ⚡ 5 Ultra-Advanced Enterprise Features (v2.0)
-
-In addition to the core carpooling features, CommuteShare features 5 enterprise subsystems with automated Selenium W3C test checks:
-
-### 1. 🛰️ Live Corridor Geofencing & Telemetry Tracking with Deviation Engine
-- Real-time vehicle GPS ping tracking, speed monitoring, and dynamic ETA progression across major regional corridors (e.g., Mumbai–Pune Expressway).
-- Automated Haversine distance geofence engine flagging route corridor deviations (>3.5 km) and expressway overspeeding (>110 km/h).
-
-### 2. 🛡️ Driver KYC Verification & Trust/Safety Compliance Subsystem
-- Real-time format validation for Indian Driving Licenses (RTO), Vehicle Registration Certificates (RC), and UIDAI Masked Aadhaar.
-- Automated weighted scoring algorithm computing a 0–100 **Trust Score** and multi-tier verification badges (`Platinum`, `Gold`, `Silver`).
-
-### 3. ⚡ Dynamic Surge Pricing & FASTag Electronic Toll-Sharing Optimizer
-- Dynamic time-of-day rush and monsoon weather surge pricing multipliers (1.0x to 1.6x).
-- Automated FASTag electronic toll splitting across vehicle occupants (e.g. Khalapur + Talegaon toll ₹320 split equally per passenger).
-- Multi-powertrain fuel economics breakdown (EV, Petrol, Diesel, CNG) with verified CO2 offset tracking.
-
-### 4. 🎟️ Recurring Commuter Pass & Scheduled Carpool Pools
-- Daily office commuter subscriptions (Weekly 15% discount, Monthly 25% discount, Quarterly 35% discount).
-- Boarding check-in trip deduction and vacation blackout date management with automated validity extensions.
-- Scheduled corporate carpool pools (e.g., Thane ➔ Hinjewadi IT Park).
-
-### 5. 🧪 End-to-End Selenium Testing Suite & QA Health Automation Center
-- In-app interactive QA Health Dashboard running 8 automated system diagnostics with real-time logging.
-- Python 3 / Selenium 4.x Headless Chrome automated test runner (`test/selenium/test_selenium_suite.py`) validating W3C WebDriver semantic selectors, accessibility trees, and end-to-end user workflows.
-
----
-
-## 🧪 Comprehensive Test Suite & Selenium QA Checks
-
-### 1. Flutter Unit & Integration Tests (116 Tests)
-```bash
-flutter test
-```
-**Results:**
-```
-00:24 +116: All tests passed!
-```
-
-### 2. Selenium E2E Headless Test Suite
-```bash
-python test/selenium/test_selenium_suite.py
-```
-*Or on Windows: run `test\selenium\run_selenium.bat`*
-
-**Results:**
-```
-Ran 7 tests in 6.356s
-OK (100% Passed)
-```
-
----
-
-## ⚖️ License
+## License
 
 Distributed under the MIT License.

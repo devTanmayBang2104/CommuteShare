@@ -83,7 +83,8 @@ class TrustVerificationService {
     );
   }
 
-  /// Submit driver credentials for verification
+  /// Submit driver credentials for simulated format validation (demo pipeline;
+  /// does not query live RTO, UIDAI, or police background APIs).
   Future<DriverCredentialsModel> submitVerification({
     required String driverId,
     required String driverName,
@@ -97,7 +98,7 @@ class TrustVerificationService {
     int tripsCount = 12,
     double rating = 4.9,
   }) async {
-    // Automated instant verification pipeline against simulated state RTO and UIDAI databases
+    // Simulated KYC format-validation pipeline (no external government/police network calls)
     final bool dlValid = validateDlFormat(dlNumber);
     final bool rcValid = validateRcFormat(rcNumber);
     final bool aadhaarValid = validateAadhaarFormat(aadhaarNumber);

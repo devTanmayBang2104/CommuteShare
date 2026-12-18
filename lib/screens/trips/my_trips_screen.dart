@@ -14,6 +14,7 @@ import '../../services/mock_data.dart';
 import '../chat/chat_screen.dart';
 import '../payment/fare_split_modal.dart';
 import '../safety/sos_dialog.dart';
+import '../../services/booking_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/fare_split_service.dart';
 import '../../services/sos_service.dart';
@@ -305,15 +306,22 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
                 return;
               }
 
-              final success = await context.read<BookingProvider>().verifyOtp(booking.bookingId, entered);
+              bool success = false;
+              String? lockMessage;
+              try {
+                success = await context.read<BookingProvider>().verifyOtp(booking.bookingId, entered);
+              } on OtpLockedException catch (e) {
+                lockMessage = e.message;
+              }
               if (ctx.mounted) Navigator.pop(ctx);
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
-                      success
-                          ? '✅ Passenger OTP verified! Ride is now in progress.'
-                          : '❌ Invalid OTP. Please ask the passenger for their ride OTP and try again.',
+                      lockMessage ??
+                          (success
+                              ? '✅ Passenger OTP verified! Ride is now in progress.'
+                              : '❌ Invalid OTP. Please ask the passenger for their ride OTP and try again.'),
                     ),
                     backgroundColor: success ? AppTheme.success : AppTheme.error,
                   ),

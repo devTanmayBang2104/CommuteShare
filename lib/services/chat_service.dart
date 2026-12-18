@@ -5,14 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../utils/platform_storage.dart';
 import '../models/chat_message_model.dart';
+import '../core/system_design.dart';
 
 class ChatService {
   static final ChatService instance = ChatService._internal();
 
-  static const String _projectId = 'commuteshare-f5297';
-  static const String _apiKey = 'AIzaSyBqebWLFmez9WAew2CMJlT3Bgnbvx2liMk';
-  static const String _baseUrl =
-      'https://firestore.googleapis.com/v1/projects/$_projectId/databases/(default)/documents/chats';
+  static String get _apiKey => FirebaseConfig.apiKey;
+  static String get _baseUrl => FirebaseConfig.collectionUrl('chats');
 
   final List<ChatMessageModel> _localMessages = [];
   final Map<String, List<ChatMessageModel>> _chatRoomCache = {};

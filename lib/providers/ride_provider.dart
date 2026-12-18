@@ -95,6 +95,7 @@ class RideProvider with ChangeNotifier {
     DateTime? date,
   }) async {
     _isLoading = true;
+    _errorMessage = null;
     _lastOrigin = origin;
     _lastDestination = destination;
     _lastDate = date;

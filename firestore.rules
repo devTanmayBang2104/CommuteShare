@@ -1,0 +1,78 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // User profiles & documents: readable/writable only by the owning user.
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // Rides: readable by signed-in users; mutable only by the driver or
+    // strictly on seat-inventory fields during atomic booking transactions.
+    match /rides/{rideId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.driverId == request.auth.uid
+        && request.resource.data.availableSeats >= 0
+        && request.resource.data.availableSeats <= request.resource.data.totalSeats;
+      allow update: if isSignedIn() && (
+        resource.data.driverId == request.auth.uid
+        || (
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['availableSeats', 'bookedSeatNumbers', 'updatedAt'])
+          && request.resource.data.availableSeats >= 0
+          && request.resource.data.availableSeats <= resource.data.totalSeats
+        )
+      );
+      allow delete: if isSignedIn() && resource.data.driverId == request.auth.uid;
+    }
+
+    // Bookings: strictly scoped to the passenger or the ride's driver.
+    // Plaintext boarding OTP must not be updated by drivers.
+    match /bookings/{bookingId} {
+      allow read: if isSignedIn() && (
+        resource.data.passengerId == request.auth.uid
+        || resource.data.driverId == request.auth.uid
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.passengerId == request.auth.uid
+        && request.resource.data.seatsBooked > 0;
+      allow update: if isSignedIn() && (
+        resource.data.passengerId == request.auth.uid
+        || (
+          resource.data.driverId == request.auth.uid
+          && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['boardingOtp', 'otpHash', 'passengerId', 'driverId'])
+        )
+      );
+      allow delete: if isSignedIn() && resource.data.passengerId == request.auth.uid;
+    }
+
+    // Ride chat messages: signed-in participants only.
+    match /chats/{messageId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.senderId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Safety alerts & emergency contacts: owner-scoped.
+    match /sos_alerts/{alertId} {
+      allow read, create, update: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /emergency_contacts/{contactId} {
+      allow read, write: if isSignedIn()
+        && (resource == null || resource.data.userId == request.auth.uid);
+    }
+  }
+}
