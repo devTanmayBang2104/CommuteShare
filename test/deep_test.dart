@@ -12,7 +12,7 @@ void main() {
 
   group('1. Authentication & Role Switch Testing', () {
     test('Driver quick-login loads Tanmay Bange with Driver persona', () async {
-      final auth = AuthService();
+      final auth = AuthService(allowDemoAuth: true);
       final user = await auth.signInWithEmail('tanmay.driver@vjti.ac.in', 'password123');
       expect(user, isNotNull);
       expect(user!.fullName, 'Tanmay Bange');
@@ -22,7 +22,7 @@ void main() {
     });
 
     test('Passenger quick-login loads Rahul Sharma with Passenger persona', () async {
-      final auth = AuthService();
+      final auth = AuthService(allowDemoAuth: true);
       final user = await auth.signInWithEmail('rahul.passenger@vjti.ac.in', 'password123');
       expect(user, isNotNull);
       expect(user!.fullName, 'Rahul Sharma');
@@ -32,7 +32,7 @@ void main() {
     });
 
     test('Custom registration properly assigns fields and roles', () async {
-      final auth = AuthService();
+      final auth = AuthService(allowDemoAuth: true);
       final passengerUser = await auth.registerUser(
         fullName: 'Amit Patil',
         email: 'amit@vjti.ac.in',
@@ -59,7 +59,7 @@ void main() {
     });
 
     test('Role toggle switches correctly between Passenger and Driver', () async {
-      final auth = AuthService();
+      final auth = AuthService(allowDemoAuth: true);
       await auth.signInWithEmail('rahul.passenger@vjti.ac.in', 'pass');
       expect(auth.currentUser.userRole, 'passenger');
 
@@ -86,7 +86,7 @@ void main() {
     });
 
     test('Sign out cleanly resets session', () async {
-      final auth = AuthService();
+      final auth = AuthService(allowDemoAuth: true);
       await auth.signInWithEmail('tanmay.driver@vjti.ac.in', 'pass');
       expect(auth.isLoggedIn, isTrue);
       await auth.signOut();

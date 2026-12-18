@@ -1,14 +1,16 @@
 {
   "name": "commuteshare-functions",
   "version": "1.0.0",
-  "description": "Server-authoritative Cloud Functions for CommuteShare (atomic seat booking, OTP verification, and PIN re-issuance).",
+  "description": "Server-authoritative Cloud Functions for CommuteShare (atomic seat booking, cancellation, OTP verification, and PIN re-issuance).",
   "main": "index.js",
   "engines": {
     "node": "20"
   },
   "scripts": {
-    "lint": "node --check index.js",
+    "lint": "node --check index.js && node --check test/firestore.rules.test.js && node --check test/functions.emulator.test.js",
     "test:rules": "mocha test/firestore.rules.test.js",
+    "test:functions": "mocha test/functions.emulator.test.js",
+    "test:all": "mocha test/firestore.rules.test.js test/functions.emulator.test.js",
     "deploy": "firebase deploy --only functions,firestore:rules"
   },
   "dependencies": {

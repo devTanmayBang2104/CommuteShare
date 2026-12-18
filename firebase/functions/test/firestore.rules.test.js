@@ -31,11 +31,20 @@ describe('CommuteShare Firestore Security Rules', function () {
     await testEnv.clearFirestore();
     await testEnv.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
+      // Ride with 1 seat already booked (availableSeats < totalSeats)
       await db.collection('rides').doc('ride-1').set({
         driverId: 'driver-1',
         pricePerSeat: 450,
         totalSeats: 3,
         availableSeats: 2,
+        status: 'scheduled',
+      });
+      // Ride with zero bookings yet
+      await db.collection('rides').doc('ride-empty').set({
+        driverId: 'driver-1',
+        pricePerSeat: 450,
+        totalSeats: 3,
+        availableSeats: 3,
         status: 'scheduled',
       });
       await db.collection('bookings').doc('bkg-confirmed').set({
@@ -106,23 +115,52 @@ describe('CommuteShare Firestore Security Rules', function () {
     );
   });
 
-  it('prevents driver from bypassing boarding OTP via direct status writes', async () => {
+  it('restricts driver ride updates to allowlisted fields and locks price/seats after bookings', async () => {
     const driverDb = testEnv.authenticatedContext('driver-1').firestore();
 
-    // Confirmed booking cannot jump directly to in_progress or completed from client
+    // Driver cannot mutate driverId, totalSeats, availableSeats, or pricePerSeat after bookings
+    await assertFails(
+      driverDb.collection('rides').doc('ride-1').update({ driverId: 'driver-other' })
+    );
+    await assertFails(
+      driverDb.collection('rides').doc('ride-1').update({ availableSeats: 3 })
+    );
+    await assertFails(
+      driverDb.collection('rides').doc('ride-1').update({ totalSeats: 10 })
+    );
+    await assertFails(
+      driverDb.collection('rides').doc('ride-1').update({ pricePerSeat: 9999 })
+    );
+
+    // Driver can update price before any seat is booked, and can update status/notes anytime
+    await assertSucceeds(
+      driverDb.collection('rides').doc('ride-empty').update({ pricePerSeat: 500 })
+    );
+    await assertSucceeds(
+      driverDb.collection('rides').doc('ride-1').update({
+        status: 'ongoing',
+        notes: 'Leaving in 5 mins',
+      })
+    );
+  });
+
+  it('prevents driver from bypassing OTP or directly cancelling bookings (must use cancelBookingAtomic)', async () => {
+    const driverDb = testEnv.authenticatedContext('driver-1').firestore();
+
+    // Confirmed booking cannot jump directly to in_progress, completed, or cancelled from client
     await assertFails(
       driverDb.collection('bookings').doc('bkg-confirmed').update({ status: 'in_progress' })
     );
     await assertFails(
       driverDb.collection('bookings').doc('bkg-confirmed').update({ status: 'completed' })
     );
+    await assertFails(
+      driverDb.collection('bookings').doc('bkg-confirmed').update({ status: 'cancelled' })
+    );
 
-    // Driver can cancel confirmed booking or complete an already OTP-boarded (in_progress) trip
+    // Driver can complete an already OTP-boarded (in_progress) trip
     await assertSucceeds(
       driverDb.collection('bookings').doc('bkg-boarded').update({ status: 'completed' })
-    );
-    await assertSucceeds(
-      driverDb.collection('bookings').doc('bkg-confirmed').update({ status: 'cancelled' })
     );
   });
 
@@ -178,6 +216,9 @@ describe('CommuteShare Firestore Security Rules', function () {
     );
     await assertFails(
       paxDb.collection('bookings').doc('bkg-confirmed').update({ status: 'in_progress' })
+    );
+    await assertFails(
+      paxDb.collection('bookings').doc('bkg-confirmed').update({ status: 'cancelled' })
     );
     await assertFails(
       paxDb.collection('bookings').doc('bkg-done').update({ rating: 6 })

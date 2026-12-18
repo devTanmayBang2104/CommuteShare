@@ -191,7 +191,7 @@ class _DriverVerificationModalState extends State<DriverVerificationModal> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  '${_creds.verificationBadge.toUpperCase()} verified driver with 100% verified credentials and background clearance.',
+                                  '${_creds.verificationBadge.toUpperCase()} (Demo Verified) — computed from simulated local format checks.',
                                   style: const TextStyle(color: Colors.white70, fontSize: 12),
                                 ),
                               ],

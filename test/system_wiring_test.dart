@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:commute_share/core/system_design.dart';
 import 'package:commute_share/models/booking_model.dart';
 import 'package:commute_share/providers/ride_provider.dart';
+import 'package:commute_share/services/auth_service.dart';
 import 'package:commute_share/services/booking_service.dart';
 import 'package:commute_share/services/mock_data.dart';
 import 'package:commute_share/services/ride_service.dart';
@@ -536,6 +537,37 @@ void main() {
       final stored = prefs.getString('cs_outbox_mutations');
       expect(stored, isNotNull);
       expect(stored, contains('disk-persist-1'));
+    });
+  });
+
+  group('7. AuthService demo-flag & session-restore hardening', () {
+    test('AuthService disables demo fallback accounts and local session spoofing by default',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        'is_logged_in': true,
+        'user_uid': 'spoofed-uid',
+        'user_name': 'Saved User',
+        'user_email': 'spoof@vjti.ac.in',
+      });
+
+      final strictAuth = AuthService();
+      await strictAuth.initSession();
+      expect(strictAuth.isLoggedIn, isFalse);
+
+      final demoRejected = await strictAuth.signInWithEmail(
+        'rahul.passenger@vjti.ac.in',
+        'password123',
+      );
+      expect(demoRejected, isNull);
+      expect(() => strictAuth.quickLoginCustomer(), throwsStateError);
+
+      final explicitDemoAuth = AuthService(allowDemoAuth: true);
+      final demoUser = await explicitDemoAuth.signInWithEmail(
+        'rahul.passenger@vjti.ac.in',
+        'password123',
+      );
+      expect(demoUser, isNotNull);
+      expect(explicitDemoAuth.isLoggedIn, isTrue);
     });
   });
 }

@@ -43,9 +43,11 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Cloud Functions dev dependencies & syntax-check
+      - name: Install Cloud Functions dependencies & syntax-check
         working-directory: firebase/functions
         run: npm install && npm run lint
 
-      - name: Run Firestore Security Rules tests in Firebase Emulator
-        run: npx --yes firebase-tools emulators:exec --project commuteshare-f5297 --only firestore "cd firebase/functions && npm run test:rules"
+      - name: Run Firestore Rules & Cloud Functions Tests in Firebase Emulator
+        env:
+          OTP_HMAC_SECRET: ci-emulator-hmac-secret
+        run: npx --yes firebase-tools emulators:exec --project commuteshare-f5297 --only firestore "cd firebase/functions && npm run test:all"

@@ -7,27 +7,83 @@ import '../models/user_model.dart';
 import 'mock_data.dart';
 
 class AuthService {
+  static const bool defaultAllowDemoAuth = bool.fromEnvironment(
+    'ENABLE_DEMO_AUTH',
+    defaultValue: false,
+  );
+
   final FirebaseAuth? firebaseAuth;
   final FirebaseFirestore? firestore;
+  final bool allowDemoAuth;
 
   UserModel _currentUser = MockData.defaultUser;
   bool _isLoggedIn = false;
 
-  AuthService({this.firebaseAuth, this.firestore});
+  AuthService({
+    this.firebaseAuth,
+    this.firestore,
+    bool? allowDemoAuth,
+  }) : allowDemoAuth = allowDemoAuth ?? defaultAllowDemoAuth;
 
   UserModel get currentUser => _currentUser;
   bool get isLoggedIn => _isLoggedIn;
 
+  /// Restores session authoritatively from [FirebaseAuth.currentUser] + Firestore `users/{uid}`.
+  /// Never synthesizes a logged-in session from local storage alone unless [allowDemoAuth] is enabled.
   Future<void> initSession() async {
     try {
+      final auth = firebaseAuth;
+      final db = firestore;
+
+      if (auth != null) {
+        final fbUser = auth.currentUser;
+        if (fbUser == null) {
+          await _clearLocalSessionStorage();
+          _isLoggedIn = false;
+          return;
+        }
+
+        UserModel? loaded;
+        if (db != null) {
+          try {
+            final doc = await db.collection('users').doc(fbUser.uid).get();
+            if (doc.exists && doc.data() != null) {
+              loaded = UserModel.fromMap(doc.data()!, docId: doc.id);
+            }
+          } catch (e) {
+            debugPrint('Firestore fetch user error in initSession: $e');
+          }
+        }
+
+        _currentUser = loaded ??
+            UserModel(
+              uid: fbUser.uid,
+              fullName: fbUser.displayName ?? '',
+              email: fbUser.email ?? '',
+              phone: fbUser.phoneNumber ?? '',
+              userRole: 'passenger',
+              createdAt: fbUser.metadata.creationTime ?? DateTime.now(),
+            );
+        _isLoggedIn = true;
+        await _persistSession();
+        return;
+      }
+
+      if (!allowDemoAuth) {
+        _isLoggedIn = false;
+        return;
+      }
+
       if (kIsWeb) {
         final loggedIn = PlatformStorage.getItem('cs_logged_in') == 'true';
-        if (loggedIn) {
+        final uid = PlatformStorage.getItem('cs_uid') ?? '';
+        final email = PlatformStorage.getItem('cs_email') ?? '';
+        if (loggedIn && uid.isNotEmpty && email.isNotEmpty) {
           _currentUser = UserModel(
-            uid: PlatformStorage.getItem('cs_uid') ?? 'saved_user',
-            fullName: PlatformStorage.getItem('cs_name') ?? 'Saved User',
-            email: PlatformStorage.getItem('cs_email') ?? 'user@vjti.ac.in',
-            phone: PlatformStorage.getItem('cs_phone') ?? '+91 9876543210',
+            uid: uid,
+            fullName: PlatformStorage.getItem('cs_name') ?? email,
+            email: email,
+            phone: PlatformStorage.getItem('cs_phone') ?? '',
             userRole: PlatformStorage.getItem('cs_role') ?? 'passenger',
             carModel: PlatformStorage.getItem('cs_car'),
             carPlate: PlatformStorage.getItem('cs_plate'),
@@ -36,17 +92,18 @@ class AuthService {
             createdAt: DateTime.now(),
           );
           _isLoggedIn = true;
-          debugPrint('Session restored from web storage: ${_currentUser.fullName} (${_currentUser.userRole})');
         }
       } else {
         final prefs = await SharedPreferences.getInstance();
         final loggedIn = prefs.getBool('is_logged_in') ?? false;
-        if (loggedIn) {
+        final uid = prefs.getString('user_uid') ?? '';
+        final email = prefs.getString('user_email') ?? '';
+        if (loggedIn && uid.isNotEmpty && email.isNotEmpty) {
           _currentUser = UserModel(
-            uid: prefs.getString('user_uid') ?? 'saved_user',
-            fullName: prefs.getString('user_name') ?? 'Saved User',
-            email: prefs.getString('user_email') ?? 'user@vjti.ac.in',
-            phone: prefs.getString('user_phone') ?? '+91 9876543210',
+            uid: uid,
+            fullName: prefs.getString('user_name') ?? email,
+            email: email,
+            phone: prefs.getString('user_phone') ?? '',
             userRole: prefs.getString('user_role') ?? 'passenger',
             carModel: prefs.getString('user_car'),
             carPlate: prefs.getString('user_plate'),
@@ -59,6 +116,28 @@ class AuthService {
       }
     } catch (e) {
       debugPrint('initSession error: $e');
+    }
+  }
+
+  Future<void> _clearLocalSessionStorage() async {
+    if (kIsWeb) {
+      for (final key in [
+        'cs_logged_in',
+        'cs_uid',
+        'cs_name',
+        'cs_email',
+        'cs_phone',
+        'cs_role',
+        'cs_car',
+        'cs_plate',
+        'cs_rides',
+      ]) {
+        PlatformStorage.removeItem(key);
+      }
+    } else {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('is_logged_in');
+      await prefs.remove('user_uid');
     }
   }
 
@@ -162,8 +241,8 @@ class AuthService {
       }
     }
 
-    // 2. MOCK FALLBACK (ONLY for headless unit tests where Firebase SDK is not initialized)
-    if (password.trim().isEmpty) return null;
+    // 2. EXPLICIT DEMO AUTH ONLY (--dart-define=ENABLE_DEMO_AUTH=true or allowDemoAuth: true)
+    if (!allowDemoAuth || password.trim().isEmpty) return null;
     if (email.contains('customer') || email.contains('passenger')) {
       return await quickLoginCustomer();
     }
@@ -171,10 +250,15 @@ class AuthService {
       return await quickLoginDriver();
     }
 
-    return null; // STRICT: Reject unknown credentials even in offline mode!
+    return null; // STRICT: Reject unknown credentials even in demo mode!
   }
 
   Future<UserModel> quickLoginCustomer() async {
+    if (!allowDemoAuth) {
+      throw StateError(
+        'Demo accounts are disabled. Enable via --dart-define=ENABLE_DEMO_AUTH=true.',
+      );
+    }
     _currentUser = UserModel(
       uid: '4lkCxfH7aGYVKKbzlwVu08jwJIk2',
       fullName: 'Rahul Sharma',
@@ -193,6 +277,11 @@ class AuthService {
   }
 
   Future<UserModel> quickLoginDriver() async {
+    if (!allowDemoAuth) {
+      throw StateError(
+        'Demo accounts are disabled. Enable via --dart-define=ENABLE_DEMO_AUTH=true.',
+      );
+    }
     _currentUser = UserModel(
       uid: 'ySR3l4KYs2NgUKC4NmmPymINnce2',
       fullName: 'Tanmay Bange',
@@ -262,7 +351,8 @@ class AuthService {
       }
     }
 
-    // Fallback ONLY for headless unit tests where Firebase SDK is null
+    // Fallback ONLY when explicit demo/test auth is enabled without Firebase SDK
+    if (!allowDemoAuth) return null;
     _currentUser = UserModel(
       uid: 'user_${DateTime.now().millisecondsSinceEpoch}',
       fullName: fullName,

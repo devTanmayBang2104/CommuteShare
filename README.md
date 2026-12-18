@@ -35,7 +35,7 @@ CommuteShare wires client-side resilience and concurrency primitives directly in
   - Remote bookings invoke [`createBookingAtomic`](firebase/functions/index.js) Cloud Function, which computes exact fare (`pricePerSeat * seatsBooked`), decrements `availableSeats` atomically, generates the CSPRNG 4-digit OTP on the server, and stores keyed `otpHmac` (`OTP_HMAC_SECRET` via Firebase `defineSecret`) solely inside `bookings/{bookingId}/private/boarding`.
   - Remote cancellations invoke [`cancelBookingAtomic`](firebase/functions/index.js) to mark the booking cancelled and restore `availableSeats` atomically in a single transaction.
   - Drivers verify OTPs via [`verifyBoardingOtp`](firebase/functions/index.js) with server-side 3-attempt lockout and constant-time comparison; passengers can rotate locked/confirmed PINs via [`reissueBoardingOtp`](firebase/functions/index.js).
-- **Tightened Firestore Security Rules:** [firestore.rules](firestore.rules) denies client-side `bookings.create` and non-driver `rides.update`, prevents drivers from jumping directly to `'in_progress'` or `'completed'` without Cloud Function OTP verification, isolates `bookings/{bookingId}/private/**` from drivers, scopes `chats` to sender/receiver, and uses `resource.data.userId` checks on `sos_alerts`. Rules tests in [firebase/functions/test/firestore.rules.test.js](firebase/functions/test/firestore.rules.test.js) run under Firebase Emulator in GitHub Actions CI.
+- **Tightened Firestore Security Rules:** [firestore.rules](firestore.rules) denies client-side `bookings.create` and non-driver booking cancellations (`cancelBookingAtomic` only), restricts ride `update` mutations to an explicit allowlist (locking `driverId`, `availableSeats`, `totalSeats`, and post-booking `pricePerSeat`), prevents drivers from jumping directly to `'in_progress'` or `'completed'` without Cloud Function OTP verification, isolates `bookings/{bookingId}/private/**` from drivers, scopes `chats` to sender/receiver, and uses `resource.data.userId` checks on `sos_alerts`. Both rules tests ([firestore.rules.test.js](firebase/functions/test/firestore.rules.test.js)) and Cloud Functions lifecycle/concurrency tests ([functions.emulator.test.js](firebase/functions/test/functions.emulator.test.js)) execute against the Firebase Firestore Emulator in GitHub Actions CI.
 
 ---
 
@@ -89,12 +89,23 @@ CommuteShare wires client-side resilience and concurrency primitives directly in
    firebase deploy --only functions,firestore:rules
    ```
 
-4. **Run static analysis, Flutter tests, & Emulator Rules tests:**
+4. **Run static analysis, Flutter tests, & Emulator Rules/Functions tests:**
    ```bash
    flutter analyze --no-fatal-infos
    flutter test
-   npx firebase-tools emulators:exec --project commuteshare-f5297 --only firestore "cd firebase/functions && npm run test:rules"
+   OTP_HMAC_SECRET=local-dev-secret npx firebase-tools emulators:exec --project commuteshare-f5297 --only firestore "cd firebase/functions && npm run test:all"
    ```
+   *(To enable local demo fallback accounts when running offline without Firebase Auth, pass `--dart-define=ENABLE_DEMO_AUTH=true`.)*
+
+---
+
+## What I'd Do Before Production Launch
+
+CommuteShare is scoped as a portfolio project. Before onboarding real paying commuters, the following production hardening steps would be needed:
+- **Separate Staging & Production Environments:** Split Firebase projects, deploy App Check / Play Integrity, and rotate `OTP_HMAC_SECRET` via Cloud Secret Manager.
+- **Payment Escrow & Refunds:** Integrate Razorpay / UPI Intent webhooks with server-side idempotency before seat confirmation.
+- **Live KYC & Trust Provider:** Replace simulated format validation with Digilocker / Driving License verification APIs and store verification state server-side.
+- **Monitoring, Alerting & Disputes:** Add Cloud Monitoring alerts on failed Cloud Functions transactions, structured audit logging, and a trip dispute/refund workflow.
 
 5. **Optional E2E Selenium Smoke Suite (for built web target):**
    ```bash

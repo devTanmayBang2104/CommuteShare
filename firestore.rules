@@ -14,9 +14,11 @@ service cloud.firestore {
       allow read, write: if isOwner(userId);
     }
 
-    // Rides: readable by signed-in users. Only the owning driver may create, update,
-    // or delete their ride. Seat decrements/restorations MUST run through
-    // `createBookingAtomic` / `cancelBookingAtomic` Cloud Functions (Admin SDK).
+    // Rides: readable by signed-in users.
+    // Owning driver can create rides, delete their own ride, and update ONLY
+    // non-inventory route/metadata fields (`driverId`, `totalSeats`, and
+    // `availableSeats` are immutable from clients; `pricePerSeat` is locked
+    // once any seat is booked). Seat changes MUST go through Cloud Functions.
     match /rides/{rideId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn()
@@ -25,13 +27,35 @@ service cloud.firestore {
         && request.resource.data.totalSeats > 0
         && request.resource.data.availableSeats >= 0
         && request.resource.data.availableSeats <= request.resource.data.totalSeats;
-      allow update: if isSignedIn() && resource.data.driverId == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.driverId == request.auth.uid
+        && request.resource.data.driverId == resource.data.driverId
+        && request.resource.data.totalSeats == resource.data.totalSeats
+        && request.resource.data.availableSeats == resource.data.availableSeats
+        && (
+          request.resource.data.pricePerSeat == resource.data.pricePerSeat
+          || (
+            resource.data.availableSeats == resource.data.totalSeats
+            && request.resource.data.pricePerSeat > 0
+          )
+        )
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly([
+              'status',
+              'updatedAt',
+              'pickupPoint',
+              'dropPoint',
+              'notes',
+              'vehicleModel',
+              'vehiclePlate',
+              'pricePerSeat'
+            ]);
       allow delete: if isSignedIn() && resource.data.driverId == request.auth.uid;
     }
 
     // Bookings: readable only by passenger or driver.
     // Creation and cancellation MUST go through Cloud Functions (`createBookingAtomic` /
-    // `cancelBookingAtomic`) so seat inventory is updated atomically.
+    // `cancelBookingAtomic`) so seat inventory is always updated atomically.
     // `confirmed -> in_progress` MUST only be set by `verifyBoardingOtp` (Admin SDK).
     match /bookings/{bookingId} {
       allow read: if isSignedIn() && (
@@ -51,16 +75,15 @@ service cloud.firestore {
           && request.resource.data.rating >= 1.0
           && request.resource.data.rating <= 5.0
         )
-        // Driver may cancel a confirmed booking or complete an already-boarded (in_progress) trip.
+        // Driver may only complete an already OTP-boarded (`in_progress`) trip.
+        // Cancellations (driver or passenger) MUST go through `cancelBookingAtomic`.
         // Setting `in_progress` directly from the client is denied to enforce the OTP gate.
         || (
           resource.data.driverId == request.auth.uid
+          && resource.data.status == 'in_progress'
+          && request.resource.data.status == 'completed'
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['status', 'updatedAt'])
-          && (
-            (resource.data.status == 'confirmed' && request.resource.data.status == 'cancelled')
-            || (resource.data.status == 'in_progress' && request.resource.data.status == 'completed')
-          )
         )
       );
 

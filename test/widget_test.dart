@@ -44,7 +44,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() => tester.view.resetPhysicalSize());
 
-    final authService = AuthService();
+    final authService = AuthService(allowDemoAuth: true);
     final rideService = RideService(enableRemoteRest: false);
     final bookingService = BookingService(enableRemoteRest: false);
 
@@ -68,7 +68,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() => tester.view.resetPhysicalSize());
 
-    final authService = AuthService();
+    final authService = AuthService(allowDemoAuth: true);
     await authService.signInWithEmail(
       'rahul.passenger@vjti.ac.in',
       'password123',

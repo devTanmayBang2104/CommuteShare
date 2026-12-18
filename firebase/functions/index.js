@@ -23,7 +23,11 @@ const otpHmacSecret = defineSecret('OTP_HMAC_SECRET');
 const MAX_OTP_ATTEMPTS = 3;
 
 function requireOtpHmacSecret() {
-  const value = otpHmacSecret.value() || process.env.OTP_HMAC_SECRET || '';
+  let value = '';
+  try {
+    value = otpHmacSecret.value() || '';
+  } catch (_) {}
+  value = value || process.env.OTP_HMAC_SECRET || '';
   if (!value) {
     throw new HttpsError(
       'failed-precondition',
