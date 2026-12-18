@@ -282,95 +282,157 @@ void main() {
       );
     });
 
-    test('Redacted driver bookings strip plaintext OTP yet verify against otpHash & lock after 3 failures',
+    test('Shared bookings omit OTP & otpHash; driver view is redacted; server Cloud Function verifies & locks',
         () async {
       final booking = _sampleBooking(
         id: 'bkg-otp-hash',
         driverId: 'drv-sec',
         otp: '8426',
       );
-      final serializedForRemote = booking.toMap(includePlainOtp: false);
+      final serializedForRemote = booking.toMap(
+        includePlainOtp: false,
+        includeOtpHash: false,
+      );
+      expect(serializedForRemote.containsKey('otp'), isFalse);
       expect(serializedForRemote.containsKey('boardingOtp'), isFalse);
-      expect(serializedForRemote['otpHash'], equals(booking.otpHash));
+      expect(serializedForRemote.containsKey('otpHash'), isFalse);
 
+      // Local driver redaction removes both plaintext OTP and hash so drivers cannot attack offline.
       final redactedDriverView = booking.redactedForDriver();
       expect(redactedDriverView.otp, '****');
-      expect(redactedDriverView.verifyOtp('8426'), isTrue);
-      expect(redactedDriverView.verifyOtp('0000'), isFalse);
+      expect(redactedDriverView.otpHash, isEmpty);
+      expect(redactedDriverView.verifyOtp('8426'), isFalse);
 
-      // Simulate server returning redacted driver bookings via scoped :runQuery
+      // Offline local verification guard still verifies local cached bookings & locks on 3 wrong guesses.
+      final offlineService = BookingService(enableRemoteRest: false);
+      expect(booking.verifyOtp('8426'), isTrue);
+      expect(booking.verifyOtp('0000'), isFalse);
+      expect(offlineService.verifyBookingOtp(booking, '1111'), isFalse);
+      expect(offlineService.verifyBookingOtp(booking, '2222'), isFalse);
+      expect(offlineService.verifyBookingOtp(booking, '3333'), isFalse);
+      expect(offlineService.otpGuard.isLocked(booking.bookingId), isTrue);
+      expect(
+        () => offlineService.verifyBookingOtp(booking, '8426'),
+        throwsA(isA<OtpLockedException>()),
+      );
+
+      // Simulate server creating booking (splitting private secret) & verifying via Cloud Function.
+      final writtenDocs = <String, Map<String, dynamic>>{};
+      int serverAttempts = 0;
+
       final client = MockClient((request) async {
-        expect(request.method, 'POST');
-        expect(request.url.path, endsWith(':runQuery'));
-        final reqJson = jsonDecode(request.body) as Map<String, dynamic>;
-        final fieldPath =
-            (((reqJson['structuredQuery'] as Map)['where'] as Map)['fieldFilter']
-                as Map)['field']['fieldPath'];
-        expect(fieldPath, 'driverId');
+        if (request.method == 'PATCH') {
+          writtenDocs[request.url.path] =
+              jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response('{"name": "ok"}', 200);
+        }
 
-        return http.Response(
-          jsonEncode([
-            {
-              'document': {
-                'name':
-                    'projects/${FirebaseConfig.projectId}/databases/(default)/documents/bookings/bkg-otp-hash',
-                'fields': {
-                  'rideId': {'stringValue': booking.rideId},
-                  'driverId': {'stringValue': booking.driverId},
-                  'passengerId': {'stringValue': booking.passengerId},
-                  'passengerName': {'stringValue': booking.passengerName},
-                  'passengerPhone': {'stringValue': booking.passengerPhone},
-                  'driverName': {'stringValue': booking.driverName},
-                  'originCity': {'stringValue': booking.originCity},
-                  'destinationCity': {'stringValue': booking.destinationCity},
-                  'departureTime': {
-                    'timestampValue':
-                        booking.departureTime.toUtc().toIso8601String(),
+        if (request.method == 'POST' && request.url.path.endsWith(':runQuery')) {
+          final reqJson = jsonDecode(request.body) as Map<String, dynamic>;
+          final fieldPath =
+              (((reqJson['structuredQuery'] as Map)['where'] as Map)['fieldFilter']
+                  as Map)['field']['fieldPath'];
+          expect(fieldPath, 'driverId');
+
+          return http.Response(
+            jsonEncode([
+              {
+                'document': {
+                  'name':
+                      'projects/${FirebaseConfig.projectId}/databases/(default)/documents/bookings/bkg-otp-hash',
+                  'fields': {
+                    'rideId': {'stringValue': booking.rideId},
+                    'driverId': {'stringValue': booking.driverId},
+                    'passengerId': {'stringValue': booking.passengerId},
+                    'passengerName': {'stringValue': booking.passengerName},
+                    'passengerPhone': {'stringValue': booking.passengerPhone},
+                    'driverName': {'stringValue': booking.driverName},
+                    'originCity': {'stringValue': booking.originCity},
+                    'destinationCity': {'stringValue': booking.destinationCity},
+                    'departureTime': {
+                      'timestampValue':
+                          booking.departureTime.toUtc().toIso8601String(),
+                    },
+                    'seatsBooked': {'integerValue': '1'},
+                    'totalPrice': {'doubleValue': 450.0},
+                    'status': {'stringValue': 'confirmed'},
+                    'bookedAt': {
+                      'timestampValue': booking.bookedAt.toUtc().toIso8601String(),
+                    },
                   },
-                  'seatsBooked': {'integerValue': '1'},
-                  'totalPrice': {'doubleValue': 450.0},
-                  'status': {'stringValue': 'confirmed'},
-                  'bookedAt': {
-                    'timestampValue': booking.bookedAt.toUtc().toIso8601String(),
-                  },
-                  'otpHash': {'stringValue': booking.otpHash},
-                },
+                }
               }
-            }
-          ]),
-          200,
-        );
+            ]),
+            200,
+          );
+        }
+
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/verifyBoardingOtp')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final data = body['data'] as Map<String, dynamic>;
+          final submittedOtp = data['otp'] as String;
+          if (serverAttempts >= 3) {
+            return http.Response(
+              jsonEncode({'error': {'status': 'RESOURCE_EXHAUSTED'}}),
+              429,
+            );
+          }
+          if (submittedOtp == '8426') {
+            return http.Response(
+              jsonEncode({'result': {'verified': true, 'status': 'in_progress'}}),
+              200,
+            );
+          }
+          serverAttempts++;
+          return http.Response(
+            jsonEncode({
+              'result': {
+                'verified': false,
+                'attemptsRemaining': 3 - serverAttempts,
+                'locked': serverAttempts >= 3,
+              }
+            }),
+            200,
+          );
+        }
+
+        return http.Response('Not Found', 404);
       });
 
       final bookingService = BookingService(httpClient: client);
+      await bookingService.createBooking(booking);
+
+      final sharedPath =
+          writtenDocs.keys.firstWhere((k) => k.endsWith('/bookings/bkg-otp-hash'));
+      final secretPath = writtenDocs.keys
+          .firstWhere((k) => k.endsWith('/bookings/bkg-otp-hash/private/boarding'));
+      final sharedFields = writtenDocs[sharedPath]!['fields'] as Map<String, dynamic>;
+      final secretFields = writtenDocs[secretPath]!['fields'] as Map<String, dynamic>;
+      expect(sharedFields.containsKey('otp'), isFalse);
+      expect(sharedFields.containsKey('otpHash'), isFalse);
+      expect(secretFields['otpHash']['stringValue'], booking.otpHash);
+
       final driverBookings = await bookingService.getBookingsForDriver('drv-sec');
       expect(driverBookings.length, 1);
       expect(driverBookings.first.otp, '****');
+      expect(driverBookings.first.otpHash, isEmpty);
 
-      // 3 invalid 4-digit guesses trigger brute-force lockout; subsequent attempts throw OtpLockedException
       expect(
-        bookingService.verifyBookingOtp(driverBookings.first, '1111'),
+        await bookingService.verifyBookingOtpRemote(driverBookings.first, '1111'),
         isFalse,
       );
       expect(
-        bookingService.verifyBookingOtp(driverBookings.first, '2222'),
+        await bookingService.verifyBookingOtpRemote(driverBookings.first, '2222'),
         isFalse,
       );
-      expect(
-        bookingService.verifyBookingOtp(driverBookings.first, '3333'),
-        isFalse,
-      );
-      expect(
-        bookingService.otpGuard.isLocked(driverBookings.first.bookingId),
-        isTrue,
-      );
-      expect(
-        () => bookingService.verifyBookingOtp(driverBookings.first, '8426'),
+      await expectLater(
+        () => bookingService.verifyBookingOtpRemote(driverBookings.first, '3333'),
         throwsA(isA<OtpLockedException>()),
       );
     });
 
-    test('generateFallbackOtp uses CSPRNG and is not deterministic per bookingId',
+    test('BookingModel default constructor & generateFallbackOtp generate CSPRNG PINs without 4829 fallback',
         () {
       final generated = <String>{
         for (int i = 0; i < 12; i++) BookingModel.generateFallbackOtp('same-id'),

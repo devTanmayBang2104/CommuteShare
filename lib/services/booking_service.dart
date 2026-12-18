@@ -241,6 +241,7 @@ class BookingService {
   Map<String, dynamic> _bookingToFirestoreRest(
     BookingModel b, {
     bool storePlainOtp = false,
+    bool storeOtpHash = false,
   }) {
     final fields = <String, dynamic>{
       'bookingId': {'stringValue': b.bookingId},
@@ -257,8 +258,10 @@ class BookingService {
       'totalPrice': {'doubleValue': b.totalPrice},
       'status': {'stringValue': b.status},
       'bookedAt': {'stringValue': b.bookedAt.toIso8601String()},
-      'otpHash': {'stringValue': b.otpHash},
     };
+    if (storeOtpHash && b.otpHash.isNotEmpty) {
+      fields['otpHash'] = {'stringValue': b.otpHash};
+    }
     if (storePlainOtp && b.otp != '****') {
       fields['otp'] = {'stringValue': b.otp};
     }
@@ -266,6 +269,16 @@ class BookingService {
       fields['rating'] = {'doubleValue': b.rating};
     }
     return {'fields': fields};
+  }
+
+  Map<String, dynamic> _privateOtpSecretRestDoc(BookingModel b) {
+    return {
+      'fields': {
+        'passengerId': {'stringValue': b.passengerId},
+        'otpHash': {'stringValue': b.otpHash},
+        'createdAt': {'stringValue': b.bookedAt.toIso8601String()},
+      }
+    };
   }
 
   BookingModel? _firestoreDocToBooking(
@@ -359,15 +372,31 @@ class BookingService {
         }
         tx.set(
           db.collection('bookings').doc(booking.bookingId),
-          booking.toMap(includePlainOtp: false),
+          booking.toMap(includePlainOtp: false, includeOtpHash: false),
         );
+        if (booking.otpHash.isNotEmpty) {
+          tx.set(
+            db
+                .collection('bookings')
+                .doc(booking.bookingId)
+                .collection('private')
+                .doc('boarding'),
+            {
+              'passengerId': booking.passengerId,
+              'otpHash': booking.otpHash,
+              'createdAt': booking.bookedAt.toIso8601String(),
+            },
+          );
+        }
       });
     } else if (_enableRemoteRest) {
       try {
         await firestoreCircuitBreaker.execute(() async {
           final url = '$_baseUrl/${booking.bookingId}?key=$_apiKey';
           final headers = await FirebaseConfig.authHeaders(firebaseAuth);
-          final body = jsonEncode(_bookingToFirestoreRest(booking, storePlainOtp: false));
+          final body = jsonEncode(
+            _bookingToFirestoreRest(booking, storePlainOtp: false, storeOtpHash: false),
+          );
           final resp = await _httpClient.patch(
             Uri.parse(url),
             headers: headers,
@@ -385,6 +414,16 @@ class BookingService {
               statusCode: resp.statusCode,
               body: resp.body,
               operation: 'createBooking',
+            );
+          }
+          // Store passenger-only OTP verification digest in isolated private subcollection
+          if (booking.otpHash.isNotEmpty) {
+            final secretUrl =
+                '$_baseUrl/${booking.bookingId}/private/boarding?key=$_apiKey';
+            await _httpClient.patch(
+              Uri.parse(secretUrl),
+              headers: headers,
+              body: jsonEncode(_privateOtpSecretRestDoc(booking)),
             );
           }
         });
@@ -408,7 +447,8 @@ class BookingService {
     return booking;
   }
 
-  /// Verifies booking OTP against its SHA-256 [otpHash] with brute-force lockout protection.
+  /// Verifies booking OTP locally against its [otpHash] with brute-force lockout protection
+  /// (used for offline / headless tests). Production clients should call [verifyBookingOtpRemote].
   bool verifyBookingOtp(BookingModel booking, String enteredOtp) {
     final trimmed = enteredOtp.trim();
     if (otpGuard.isLocked(booking.bookingId)) {
@@ -430,6 +470,73 @@ class BookingService {
       otpGuard.recordFailure(booking.bookingId);
       return false;
     }
+  }
+
+  /// Authoritative server-side OTP verification via Firebase Cloud Function (`verifyBoardingOtp`).
+  /// Keeps both plaintext OTP and `otpHash` inaccessible to drivers on Firestore.
+  /// Falls back to local [verifyBookingOtp] only when running offline without remote transport.
+  Future<bool> verifyBookingOtpRemote(
+    BookingModel booking,
+    String enteredOtp,
+  ) async {
+    final trimmed = enteredOtp.trim();
+    if (trimmed.length != 4) {
+      return false;
+    }
+
+    if (!_enableRemoteRest && booking.otpHash.isNotEmpty) {
+      return verifyBookingOtp(booking, trimmed);
+    }
+
+    if (_enableRemoteRest) {
+      final url = FirebaseConfig.cloudFunctionUrl('verifyBoardingOtp');
+      final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+      final resp = await _httpClient.post(
+        Uri.parse(url),
+        headers: headers,
+        body: jsonEncode({
+          'data': {
+            'bookingId': booking.bookingId,
+            'otp': trimmed,
+          }
+        }),
+      );
+
+      if (resp.statusCode == 429) {
+        throw OtpLockedException(
+          'Too many invalid OTP attempts on server. Verification locked.',
+        );
+      }
+
+      if (resp.statusCode >= 400) {
+        final lower = resp.body.toLowerCase();
+        if (lower.contains('resource-exhausted') || lower.contains('locked')) {
+          throw OtpLockedException(
+            'Maximum OTP attempts reached on server. Re-issue boarding PIN.',
+          );
+        }
+        throw FirestoreHttpException(
+          statusCode: resp.statusCode,
+          body: resp.body,
+          operation: 'verifyBoardingOtp',
+        );
+      }
+
+      final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+      final result = (decoded['result'] as Map<String, dynamic>?) ?? decoded;
+      if (result['locked'] == true) {
+        throw OtpLockedException(
+          'Maximum OTP attempts reached on server. Verification locked.',
+        );
+      }
+      final verified = result['verified'] == true;
+      if (verified) {
+        otpGuard.recordSuccess(booking.bookingId);
+      }
+      return verified;
+    }
+
+    return verifyBookingOtp(booking, trimmed);
   }
 
   /// Scoped passenger query (only fetches bookings belonging to [passengerId]).
@@ -702,7 +809,7 @@ class BookingService {
             await firestore!
                 .collection('bookings')
                 .doc(booking.bookingId)
-                .set(booking.toMap(includePlainOtp: false));
+                .set(booking.toMap(includePlainOtp: false, includeOtpHash: false));
             return true;
           }
           if (!_enableRemoteRest) return true;

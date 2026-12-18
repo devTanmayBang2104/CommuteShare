@@ -58,9 +58,10 @@ CommuteShare applies resilience, concurrency, and caching patterns inside the Fl
 
 ### 5. Security, Access Control & Simulated Modules
 - **Rate Limiting:** `RideService.searchRides` enforces `searchRateLimiter.tryAcquire()`, throwing `RateLimitExceededException` when burst tokens (`15`) are exhausted.
-- **Scoped Queries & Bearer Auth:** `FirebaseConfig.authHeaders` attaches Firebase ID tokens on REST requests. `BookingService` queries by `passengerId`, `driverId`, or `rideId` rather than pulling all bookings globally, and strips plaintext OTPs (`redactedForDriver()`) when returning driver manifests.
-- **Hashed OTP & Brute-Force Guard:** `OtpCrypto` generates 4-digit PINs with `Random.secure()` and computes `SHA-256("<bookingId>:<otp>")` digests. `OtpBruteForceGuard` locks verification after 3 wrong 4-digit guesses. Authoritative server-side enforcement belongs in `firestore.rules` + `firebase/functions/index.js` (`verifyBoardingOtp`).
-- **Simulated Subsystems:** KYC/DL/RC/Aadhaar verification (`TrustVerificationService`), route telemetry simulations, and offline demo fallback accounts run client-side without external government or payment integrations.
+- **Scoped Queries & Bearer Auth:** `FirebaseConfig.authHeaders` attaches Firebase ID tokens on REST requests. `BookingService` queries by `passengerId`, `driverId`, or `rideId` rather than pulling all bookings globally, and strips OTP data on driver manifests (`redactedForDriver()`).
+- **Server-Isolated OTP Verification:** Shared `bookings/{bookingId}` Firestore documents store neither plaintext `otp` nor `otpHash` so malicious drivers cannot brute-force 4-digit codes offline. `OtpCrypto` (`Random.secure()` + `package:crypto` SHA-256) isolates the digest inside `bookings/{bookingId}/private/boarding` (passenger-only read under `firestore.rules`), while `BookingService.verifyBookingOtpRemote` invokes the [`verifyBoardingOtp`](../firebase/functions/index.js) Cloud Function enforcing server-side 3-attempt lockout and constant-time comparison (`createBookingAtomic` also provides server-authoritative atomic booking creation).
+- **Granular Firestore Rules:** `firestore.rules` enforces `resource.data.userId` checks on `sos_alerts` reads, `senderId`/`receiverId` scoping on `chats`, ride-referenced price/`driverId`/seat-bounds validation on booking creation, monotonic seat decrements on `rides`, and field-level state transition limits on booking updates.
+- **Simulated Subsystems:** Document KYC, Aadhaar masking, and background check statuses (`TrustVerificationService`), route telemetry simulations, and offline demo fallback accounts run purely as client-side demo modules without government RTO, UIDAI, or police background APIs.
 
 ---
 

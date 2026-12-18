@@ -38,6 +38,7 @@ dependencies:
   intl: ^0.20.3
   google_fonts: ^8.2.1
   uuid: ^4.6.0
+  crypto: ^3.0.6
   firebase_core: ^5.2.0
   firebase_auth: ^7.1.0
   cloud_firestore: ^7.2.0

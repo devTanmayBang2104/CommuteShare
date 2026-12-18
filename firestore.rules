@@ -14,8 +14,8 @@ service cloud.firestore {
       allow read, write: if isOwner(userId);
     }
 
-    // Rides: readable by signed-in users; mutable only by the driver or
-    // strictly on seat-inventory fields during atomic booking transactions.
+    // Rides: readable by signed-in users; mutable only by the owning driver,
+    // or strictly for monotonic seat-count decrements on scheduled rides during booking.
     match /rides/{rideId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn()
@@ -25,54 +25,109 @@ service cloud.firestore {
       allow update: if isSignedIn() && (
         resource.data.driverId == request.auth.uid
         || (
-          request.resource.data.diff(resource.data).affectedKeys()
+          resource.data.status == 'scheduled'
+          && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['availableSeats', 'bookedSeatNumbers', 'updatedAt'])
+          && request.resource.data.availableSeats < resource.data.availableSeats
           && request.resource.data.availableSeats >= 0
-          && request.resource.data.availableSeats <= resource.data.totalSeats
         )
       );
       allow delete: if isSignedIn() && resource.data.driverId == request.auth.uid;
     }
 
-    // Bookings: strictly scoped to the passenger or the ride's driver.
-    // Plaintext boarding OTP must not be updated by drivers.
+    // Bookings: readable only by passenger or driver. Neither plaintext OTP nor otpHash
+    // is stored on the shared booking document so drivers cannot run offline PIN attacks.
     match /bookings/{bookingId} {
       allow read: if isSignedIn() && (
         resource.data.passengerId == request.auth.uid
         || resource.data.driverId == request.auth.uid
       );
+
       allow create: if isSignedIn()
         && request.resource.data.passengerId == request.auth.uid
-        && request.resource.data.seatsBooked > 0;
+        && request.resource.data.status == 'confirmed'
+        && request.resource.data.seatsBooked >= 1
+        && !request.resource.data.keys().hasAny(['otp', 'boardingOtp', 'otpHash'])
+        && exists(/databases/$(database)/documents/rides/$(request.resource.data.rideId))
+        && get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.status == 'scheduled'
+        && request.resource.data.driverId ==
+            get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.driverId
+        && request.resource.data.seatsBooked <=
+            get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.availableSeats
+        && request.resource.data.totalPrice >=
+            get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.pricePerSeat * request.resource.data.seatsBooked * 0.5;
+
       allow update: if isSignedIn() && (
-        resource.data.passengerId == request.auth.uid
+        // Passenger may only cancel an active confirmed booking, or rate a completed trip.
+        (
+          resource.data.passengerId == request.auth.uid
+          && (
+            (
+              resource.data.status == 'confirmed'
+              && request.resource.data.status == 'cancelled'
+              && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['status', 'updatedAt'])
+            )
+            || (
+              resource.data.status == 'completed'
+              && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['rating', 'updatedAt'])
+              && request.resource.data.rating >= 1.0
+              && request.resource.data.rating <= 5.0
+            )
+          )
+        )
+        // Driver may only advance/cancel trip status; OTP verification itself runs in Cloud Functions.
         || (
           resource.data.driverId == request.auth.uid
-          && !request.resource.data.diff(resource.data).affectedKeys()
-              .hasAny(['boardingOtp', 'otpHash', 'passengerId', 'driverId'])
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status in ['in_progress', 'completed', 'cancelled']
         )
       );
-      allow delete: if isSignedIn() && resource.data.passengerId == request.auth.uid;
+
+      allow delete: if false;
+
+      // Isolated passenger-only OTP verification digest (drivers are strictly denied read/write).
+      match /private/{secretDoc} {
+        allow read: if isSignedIn()
+          && get(/databases/$(database)/documents/bookings/$(bookingId)).data.passengerId == request.auth.uid;
+        allow create: if isSignedIn()
+          && request.resource.data.passengerId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.passengerId == request.auth.uid;
+        allow update, delete: if false;
+      }
     }
 
-    // Ride chat messages: signed-in participants only.
+    // Ride chat messages: strictly scoped to sender or receiver participants.
     match /chats/{messageId} {
-      allow read: if isSignedIn();
+      allow read: if isSignedIn() && (
+        resource.data.senderId == request.auth.uid
+        || resource.data.receiverId == request.auth.uid
+      );
       allow create: if isSignedIn()
-        && request.resource.data.senderId == request.auth.uid;
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.receiverId is string
+        && request.resource.data.receiverId != '';
       allow update, delete: if false;
     }
 
-    // Safety alerts & emergency contacts: owner-scoped.
+    // SOS alerts: resource.data on reads, request.resource.data on creates.
     match /sos_alerts/{alertId} {
-      allow read, create, update: if isSignedIn()
-        && request.resource.data.userId == request.auth.uid;
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId;
       allow delete: if false;
     }
 
     match /emergency_contacts/{contactId} {
-      allow read, write: if isSignedIn()
-        && (resource == null || resource.data.userId == request.auth.uid);
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && (request.resource == null || request.resource.data.userId == resource.data.userId);
     }
   }
 }

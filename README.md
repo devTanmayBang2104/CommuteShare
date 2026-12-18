@@ -1,8 +1,10 @@
 # CommuteShare
 
-A cross-platform peer-to-peer intercity carpooling and fuel-sharing application built with Flutter, engineered for Indian highway corridors (Mumbai–Pune, Pune–Nashik, Mumbai–Nashik, Pune–Latur, and regional expressways) with OpenStreetMap Nominatim geocoding, SHA-256 boarding OTP verification, and client-side resilience patterns backed by Cloud Firestore rules and a Cloud Functions blueprint.
+[![Flutter CI](https://github.com/devTanmayBang2104/CommuteShare/actions/workflows/ci.yml/badge.svg)](https://github.com/devTanmayBang2104/CommuteShare/actions/workflows/ci.yml)
 
-> **Architecture Note:** CommuteShare is a portfolio engineering project. Several external integrations (UIDAI/RTO KYC format checks, corridor telemetry feeds, FASTag/fuel estimates, and demo fallback accounts when Firebase Auth is not configured) run as simulated client-side modules rather than live government or payment APIs. See [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) for the exact client/server trust boundary.
+A cross-platform peer-to-peer intercity carpooling and fuel-sharing application built with Flutter, engineered for Indian highway corridors (Mumbai–Pune, Pune–Nashik, Mumbai–Nashik, Pune–Latur, and regional expressways) with OpenStreetMap Nominatim geocoding, server-isolated 4-digit boarding OTP verification, and client-side resilience patterns backed by Cloud Firestore rules and Firebase Cloud Functions.
+
+> **Architecture Note:** CommuteShare is a portfolio engineering project. Document KYC, background-check badges, and national ID masking (`TrustVerificationService`) are **simulated client-side regex/format checks** (no live government RTO, UIDAI, or police background APIs are called). Corridor telemetry feeds, FASTag/fuel estimates, and local demo fallback accounts when Firebase Auth is unconfigured also run client-side. See [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) for the exact client/server trust boundary.
 
 ---
 
@@ -27,10 +29,10 @@ CommuteShare wires client-side resilience and concurrency primitives directly in
 - **Pattern:** Client Write-Ahead Log (`OfflineOutboxQueue`) persisted to Web `PlatformStorage` or mobile/desktop `SharedPreferences`.
 - **Active FIFO Replay:** `OutboxSyncCoordinator` starts in `main.dart`, listens to `AppLifecycleState.resumed`, and periodically drains queued `post_ride`, `update_ride_status`, `create_booking`, `cancel_booking`, and `update_booking_status` mutations in FIFO order across `RideService` and `BookingService`.
 
-### 5. Availability & Boarding Security: Token Bucket Rate Limiter & Hashed OTP Guard
+### 5. Availability & Boarding Security: Token Bucket Rate Limiter & Server-Verified OTP
 - **Enforced Rate Limiting:** `RideService.searchRides` enforces `searchRateLimiter.tryAcquire()`, throwing `RateLimitExceededException` when burst quota (`15` requests) is exceeded and surfacing the error in `SearchRidesScreen`.
-- **SHA-256 OTP Verification & Brute-Force Guard:** `BookingModel` stores per-booking salted SHA-256 digests (`OtpCrypto.hashBookingOtp`), generates fallback PINs with `Random.secure()`, redacts plaintext OTPs from driver manifests (`redactedForDriver()`), and locks verification via `OtpBruteForceGuard` for 5 minutes after 3 consecutive invalid 4-digit guesses.
-- **Server-Side Enforcement Blueprint:** [firestore.rules](firestore.rules) scopes bookings to `passengerId`/`driverId` and blocks drivers from modifying OTP fields, while [firebase/functions/index.js](firebase/functions/index.js) provides an authoritative Cloud Function for server-side OTP verification and lockout.
+- **Isolated Boarding OTP & Server-Side Verification:** `BookingModel` generates CSPRNG 4-digit PINs via `Random.secure()`, hashes them with `package:crypto` (`OtpCrypto.hashBookingOtp`), and omits both plaintext `otp` and `otpHash` from shared driver-readable `bookings/{bookingId}` Firestore documents. Digests are written to an isolated passenger-only subcollection (`bookings/{bookingId}/private/boarding`), and remote verification runs via the [`verifyBoardingOtp`](firebase/functions/index.js) Cloud Function with server-side 3-attempt lockout and constant-time comparison (with local `OtpBruteForceGuard` fallback only for offline unit tests).
+- **Tightened Firestore Security Rules:** [firestore.rules](firestore.rules) enforces participant-only reads on `chats`, `resource.data.userId` ownership checks on `sos_alerts`, cross-checked `driverId`/price/seat bounds on booking creation, field-restricted booking updates, and strict denial of driver reads to `bookings/{bookingId}/private/**`.
 
 ---
 

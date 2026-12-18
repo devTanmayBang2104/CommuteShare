@@ -38,6 +38,14 @@ class FirebaseConfig {
 
   static String queryUrl() => '$firestoreDocumentsRoot:runQuery';
 
+  static const String functionsRegion = String.fromEnvironment(
+    'FIREBASE_FUNCTIONS_REGION',
+    defaultValue: 'us-central1',
+  );
+
+  static String cloudFunctionUrl(String functionName) =>
+      'https://$functionsRegion-$projectId.cloudfunctions.net/$functionName';
+
   /// Builds request headers attaching the signed-in Firebase ID token when available.
   static Future<Map<String, String>> authHeaders(
     FirebaseAuth? auth, {

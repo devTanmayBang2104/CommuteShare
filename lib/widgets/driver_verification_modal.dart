@@ -227,12 +227,12 @@ class _DriverVerificationModalState extends State<DriverVerificationModal> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: const [
                                 Text(
-                                  'Aadhaar Privacy Protected • UIDAI Act Sec 29',
+                                  'Aadhaar Privacy Masking (Demo KYC)',
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF15803D)),
                                 ),
                                 SizedBox(height: 2),
                                 Text(
-                                  'Driver national identity is verified via UIDAI biometric database and securely vaulted with end-to-end encryption. Sensitive identity numbers are never disclosed to co-passengers or third parties.',
+                                  'Simulated format verification for portfolio demo use — raw identity numbers are masked in the UI and not transmitted to external UIDAI or police APIs.',
                                   style: TextStyle(fontSize: 11, color: Color(0xFF166534), height: 1.3),
                                 ),
                               ],
@@ -262,17 +262,17 @@ class _DriverVerificationModalState extends State<DriverVerificationModal> {
                       ),
 
                     // Verification Checklist (Customer-Safe: Zero raw Aadhaar digits)
-                    const Text('Verified Safety Credentials', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    const Text('Simulated KYC Format Checklist', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                     const SizedBox(height: 8),
-                    _checklistItem('Driving License (RTO Approved)', _creds.drivingLicenseNumber, _creds.dlVerified),
+                    _checklistItem('Driving License (Format Check)', _creds.drivingLicenseNumber, _creds.dlVerified),
                     _checklistItem('Vehicle Registration (RC)', '${_creds.rcNumber} • ${_creds.vehicleModel}', _creds.rcVerified),
-                    _checklistItem('Vehicle Comprehensive Insurance', _creds.insurancePolicyNumber, _creds.insuranceVerified),
+                    _checklistItem('Vehicle Insurance Policy', _creds.insurancePolicyNumber, _creds.insuranceVerified),
                     _checklistItem(
-                      'UIDAI National Identity',
+                      'Aadhaar Format Check (Masked)',
                       _creds.aadhaarVerified ? '●●●● Verified & Vault Encrypted' : 'Pending Verification',
                       _creds.aadhaarVerified,
                     ),
-                    _checklistItem('Police Background Check', _creds.backgroundCheckStatus.toUpperCase(), _creds.backgroundCheckStatus == 'cleared'),
+                    _checklistItem('Background Check (Simulated)', _creds.backgroundCheckStatus.toUpperCase(), _creds.backgroundCheckStatus == 'cleared'),
                     const SizedBox(height: 16),
 
                     // Safety Metrics Pill Row
@@ -301,7 +301,7 @@ class _DriverVerificationModalState extends State<DriverVerificationModal> {
                       const Text('Driver Portal: Update Document Proofs', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                       const SizedBox(height: 4),
                       const Text(
-                        'Your documents are verified against government RTO & UIDAI databases.',
+                        'Validates DL, RC, and Aadhaar formats locally for demo trust scoring (no live government API calls).',
                         style: TextStyle(fontSize: 11, color: Colors.grey),
                       ),
                       const SizedBox(height: 10),

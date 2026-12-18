@@ -19,10 +19,60 @@ class BookingModel {
   final String otp; // 4-digit ride verification code (masked as '****' on remote driver views)
   final String otpHash; // SHA-256(bookingId:otp) digest for verification without exposing plaintext
 
-  BookingModel({
+  factory BookingModel({
+    required String bookingId,
+    required String rideId,
+    String driverId = '',
+    required String passengerId,
+    required String passengerName,
+    required String passengerPhone,
+    required String driverName,
+    required String originCity,
+    required String destinationCity,
+    required DateTime departureTime,
+    required int seatsBooked,
+    required double totalPrice,
+    String status = 'confirmed',
+    required DateTime bookedAt,
+    double? rating,
+    String? otp,
+    String? otpHash,
+  }) {
+    final resolvedOtp = (otp != null && otp.isNotEmpty)
+        ? otp
+        : ((otpHash != null && otpHash.isNotEmpty)
+            ? '****'
+            : OtpCrypto.generateSecureOtp());
+    final resolvedHash = (otpHash != null && otpHash.isNotEmpty)
+        ? otpHash
+        : (resolvedOtp == '****'
+            ? ''
+            : OtpCrypto.hashBookingOtp(bookingId, resolvedOtp));
+    return BookingModel._(
+      bookingId: bookingId,
+      rideId: rideId,
+      driverId: driverId,
+      passengerId: passengerId,
+      passengerName: passengerName,
+      passengerPhone: passengerPhone,
+      driverName: driverName,
+      originCity: originCity,
+      destinationCity: destinationCity,
+      departureTime: departureTime,
+      seatsBooked: seatsBooked,
+      totalPrice: totalPrice,
+      status: status,
+      bookedAt: bookedAt,
+      rating: rating,
+      otp: resolvedOtp,
+      otpHash: resolvedHash,
+    );
+  }
+
+  BookingModel._({
     required this.bookingId,
     required this.rideId,
-    this.driverId = '',
+    required this.driverId,
     required this.passengerId,
     required this.passengerName,
     required this.passengerPhone,
@@ -32,36 +82,56 @@ class BookingModel {
     required this.departureTime,
     required this.seatsBooked,
     required this.totalPrice,
-    this.status = 'confirmed',
+    required this.status,
     required this.bookedAt,
-    this.rating,
-    String? otp,
-    String? otpHash,
-  })  : otp = otp ?? '4829',
-        otpHash = (otpHash != null && otpHash.isNotEmpty)
-            ? otpHash
-            : OtpCrypto.hashBookingOtp(bookingId, otp ?? '4829');
+    required this.rating,
+    required this.otp,
+    required this.otpHash,
+  });
 
   /// Generates a cryptographically random 4-digit OTP (non-predictable).
   static String generateFallbackOtp([String _ = '']) {
     return OtpCrypto.generateSecureOtp();
   }
 
-  /// Verifies [candidate] against the stored SHA-256 [otpHash] in constant time.
+  /// Verifies [candidate] against the stored [otpHash] in constant time
+  /// when running offline/local verification. Remote deployments strip [otpHash]
+  /// from driver views and delegate verification to Cloud Functions.
   bool verifyOtp(String candidate) {
     final trimmed = candidate.trim();
-    if (trimmed.isEmpty) return false;
+    if (trimmed.isEmpty || otpHash.isEmpty) return false;
     final candidateHash = OtpCrypto.hashBookingOtp(bookingId, trimmed);
     return OtpCrypto.constantTimeEquals(otpHash, candidateHash);
   }
 
-  /// Returns a driver-safe copy where plaintext [otp] is redacted while [otpHash]
-  /// remains available for boarding verification.
+  /// Returns a driver-safe copy where both plaintext [otp] and [otpHash]
+  /// are redacted so drivers cannot attempt offline PIN recovery.
   BookingModel redactedForDriver() {
-    return copyWith(otp: '****', otpHash: otpHash);
+    return BookingModel._(
+      bookingId: bookingId,
+      rideId: rideId,
+      driverId: driverId,
+      passengerId: passengerId,
+      passengerName: passengerName,
+      passengerPhone: passengerPhone,
+      driverName: driverName,
+      originCity: originCity,
+      destinationCity: destinationCity,
+      departureTime: departureTime,
+      seatsBooked: seatsBooked,
+      totalPrice: totalPrice,
+      status: status,
+      bookedAt: bookedAt,
+      rating: rating,
+      otp: '****',
+      otpHash: '',
+    );
   }
 
-  Map<String, dynamic> toMap({bool includePlainOtp = true}) {
+  Map<String, dynamic> toMap({
+    bool includePlainOtp = true,
+    bool includeOtpHash = true,
+  }) {
     final map = <String, dynamic>{
       'bookingId': bookingId,
       'rideId': rideId,
@@ -77,8 +147,10 @@ class BookingModel {
       'totalPrice': totalPrice,
       'status': status,
       'bookedAt': bookedAt.toIso8601String(),
-      'otpHash': otpHash,
     };
+    if (includeOtpHash && otpHash.isNotEmpty) {
+      map['otpHash'] = otpHash;
+    }
     if (includePlainOtp) {
       map['otp'] = otp;
     }

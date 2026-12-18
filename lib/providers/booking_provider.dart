@@ -129,7 +129,8 @@ class BookingProvider with ChangeNotifier {
       }
     }
 
-    if (target != null && _bookingService.verifyBookingOtp(target, enteredOtp)) {
+    if (target != null &&
+        await _bookingService.verifyBookingOtpRemote(target, enteredOtp)) {
       await _bookingService.updateBookingStatus(bookingId, 'in_progress');
       _updateLocalBookingStatus(bookingId, 'in_progress');
       notifyListeners();
