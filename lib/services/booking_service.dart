@@ -555,8 +555,54 @@ class BookingService {
       ..sort((a, b) => b.bookedAt.compareTo(a.bookedAt));
   }
 
+  Future<void> _callCancelBookingAtomic(String bookingId) async {
+    final url = '${FirebaseConfig.cloudFunctionUrl('cancelBookingAtomic')}?key=$_apiKey';
+    final headers = await FirebaseConfig.authHeaders(firebaseAuth);
+    final resp = await _httpClient.post(
+      Uri.parse(url),
+      headers: headers,
+      body: jsonEncode({
+        'data': {'bookingId': bookingId}
+      }),
+    );
+    if (resp.statusCode >= 400) {
+      throw FirestoreHttpException(
+        statusCode: resp.statusCode,
+        body: resp.body,
+        operation: 'cancelBookingAtomic',
+      );
+    }
+  }
+
+  /// Cancels a booking atomically via `cancelBookingAtomic` Cloud Function so
+  /// reserved seats are restored to the parent ride in the same transaction.
   Future<bool> cancelBooking(String bookingId) async {
-    return updateBookingStatus(bookingId, 'cancelled');
+    if (usesServerAtomicBooking) {
+      try {
+        await firestoreCircuitBreaker.execute(
+          () => _callCancelBookingAtomic(bookingId),
+        );
+      } on FirestoreHttpException catch (e) {
+        if (e.isClientError) rethrow;
+        await OfflineOutboxQueue().enqueue(
+          type: 'cancel_booking',
+          payload: {'bookingId': bookingId, 'status': 'cancelled'},
+        );
+      } catch (_) {
+        await OfflineOutboxQueue().enqueue(
+          type: 'cancel_booking',
+          payload: {'bookingId': bookingId, 'status': 'cancelled'},
+        );
+      }
+    }
+
+    final index = _localBookings.indexWhere((b) => b.bookingId == bookingId);
+    if (index != -1) {
+      _localBookings[index] = _localBookings[index].copyWith(status: 'cancelled');
+      _persistBookingsToStorage();
+      return true;
+    }
+    return false;
   }
 
   Future<bool> updateBookingStatus(String bookingId, String newStatus) async {
@@ -792,6 +838,11 @@ class BookingService {
           _persistBookingsToStorage();
           return true;
         case 'cancel_booking':
+          final cancelId = mutation.payload['bookingId'] as String?;
+          if (cancelId == null) return false;
+          if (!usesServerAtomicBooking) return true;
+          await _callCancelBookingAtomic(cancelId);
+          return true;
         case 'update_booking_status':
           final bookingId = mutation.payload['bookingId'] as String?;
           final status = mutation.payload['status'] as String? ??

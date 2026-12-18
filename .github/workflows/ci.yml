@@ -30,8 +30,8 @@ jobs:
       - name: Run unit, wiring, and widget tests
         run: flutter test --reporter expanded
 
-  functions_syntax_and_config:
-    name: Validate Cloud Functions & Firebase Config
+  functions_and_rules:
+    name: Cloud Functions & Firestore Rules Emulator Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -43,6 +43,9 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Syntax-check Cloud Functions
+      - name: Install Cloud Functions dev dependencies & syntax-check
         working-directory: firebase/functions
-        run: node --check index.js && node --check test/firestore.rules.test.js
+        run: npm install && npm run lint
+
+      - name: Run Firestore Security Rules tests in Firebase Emulator
+        run: npx --yes firebase-tools emulators:exec --project commuteshare-f5297 --only firestore "cd firebase/functions && npm run test:rules"

@@ -462,6 +462,54 @@ void main() {
       );
     });
 
+    test('BookingService.cancelBooking invokes cancelBookingAtomic Cloud Function cleanly',
+        () async {
+      bool calledCancelAtomic = false;
+      final booking = _sampleBooking(id: 'bkg-cancel-1', rideId: 'ride-100');
+
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/createBookingAtomic')) {
+          return http.Response(
+            jsonEncode({
+              'result': {
+                'bookingId': booking.bookingId,
+                'otp': '5123',
+                'totalPrice': 450.0,
+                'status': 'confirmed',
+              }
+            }),
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/cancelBookingAtomic')) {
+          calledCancelAtomic = true;
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect((body['data'] as Map)['bookingId'], booking.bookingId);
+          return http.Response(
+            jsonEncode({
+              'result': {
+                'bookingId': booking.bookingId,
+                'status': 'cancelled',
+                'seatsRestored': 1,
+                'availableSeats': 3,
+              }
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final bookingService = BookingService(httpClient: client);
+      await bookingService.createBooking(booking);
+      final cancelled = await bookingService.cancelBooking(booking.bookingId);
+
+      expect(calledCancelAtomic, isTrue);
+      expect(cancelled, isTrue);
+      final stored = await bookingService.getUserBookings(booking.passengerId);
+      expect(stored.first.status, 'cancelled');
+    });
+
     test('BookingModel default constructor & generateFallbackOtp generate CSPRNG PINs without 4829 fallback',
         () {
       final generated = <String>{

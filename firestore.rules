@@ -15,8 +15,8 @@ service cloud.firestore {
     }
 
     // Rides: readable by signed-in users. Only the owning driver may create, update,
-    // or delete their ride. Seat decrements during booking MUST run through the
-    // `createBookingAtomic` Cloud Function (Admin SDK) to prevent seat-griefing.
+    // or delete their ride. Seat decrements/restorations MUST run through
+    // `createBookingAtomic` / `cancelBookingAtomic` Cloud Functions (Admin SDK).
     match /rides/{rideId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn()
@@ -30,8 +30,9 @@ service cloud.firestore {
     }
 
     // Bookings: readable only by passenger or driver.
-    // Booking creation MUST go through `createBookingAtomic` Cloud Function so
-    // exact pricing, seat decrements, and server-side OTP secrets are enforced atomically.
+    // Creation and cancellation MUST go through Cloud Functions (`createBookingAtomic` /
+    // `cancelBookingAtomic`) so seat inventory is updated atomically.
+    // `confirmed -> in_progress` MUST only be set by `verifyBoardingOtp` (Admin SDK).
     match /bookings/{bookingId} {
       allow read: if isSignedIn() && (
         resource.data.passengerId == request.auth.uid
@@ -41,31 +42,25 @@ service cloud.firestore {
       allow create: if false;
 
       allow update: if isSignedIn() && (
-        // Passenger may only cancel an active confirmed booking, or rate a completed trip.
+        // Passenger may only submit post-trip rating after completion.
         (
           resource.data.passengerId == request.auth.uid
-          && (
-            (
-              resource.data.status == 'confirmed'
-              && request.resource.data.status == 'cancelled'
-              && request.resource.data.diff(resource.data).affectedKeys()
-                  .hasOnly(['status', 'updatedAt'])
-            )
-            || (
-              resource.data.status == 'completed'
-              && request.resource.data.diff(resource.data).affectedKeys()
-                  .hasOnly(['rating', 'updatedAt'])
-              && request.resource.data.rating >= 1.0
-              && request.resource.data.rating <= 5.0
-            )
-          )
+          && resource.data.status == 'completed'
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['rating', 'updatedAt'])
+          && request.resource.data.rating >= 1.0
+          && request.resource.data.rating <= 5.0
         )
-        // Driver may advance/cancel trip status; boarding OTP verification itself runs in Cloud Functions.
+        // Driver may cancel a confirmed booking or complete an already-boarded (in_progress) trip.
+        // Setting `in_progress` directly from the client is denied to enforce the OTP gate.
         || (
           resource.data.driverId == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['status', 'updatedAt'])
-          && request.resource.data.status in ['in_progress', 'completed', 'cancelled']
+          && (
+            (resource.data.status == 'confirmed' && request.resource.data.status == 'cancelled')
+            || (resource.data.status == 'in_progress' && request.resource.data.status == 'completed')
+          )
         )
       );
 

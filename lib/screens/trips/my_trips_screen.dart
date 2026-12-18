@@ -994,10 +994,22 @@ class _MyTripsScreenState extends State<MyTripsScreen> with SingleTickerProvider
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton(
-                      onPressed: () {
-                        bookingProvider.cancelBooking(booking.bookingId);
+                      onPressed: () async {
+                        final ok = await bookingProvider.cancelBooking(booking.bookingId);
+                        if (!context.mounted) return;
+                        if (ok) {
+                          await context.read<RideProvider>().loadRides();
+                        }
+                        if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Booking cancelled.')),
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Booking cancelled and seat(s) restored.'
+                                  : 'Unable to cancel booking right now.',
+                            ),
+                            backgroundColor: ok ? null : AppTheme.error,
+                          ),
                         );
                       },
                       style: OutlinedButton.styleFrom(

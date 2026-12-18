@@ -1,4 +1,3 @@
-const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const {
@@ -39,8 +38,8 @@ describe('CommuteShare Firestore Security Rules', function () {
         availableSeats: 2,
         status: 'scheduled',
       });
-      await db.collection('bookings').doc('bkg-1').set({
-        bookingId: 'bkg-1',
+      await db.collection('bookings').doc('bkg-confirmed').set({
+        bookingId: 'bkg-confirmed',
         rideId: 'ride-1',
         driverId: 'driver-1',
         passengerId: 'pax-1',
@@ -48,14 +47,32 @@ describe('CommuteShare Firestore Security Rules', function () {
         seatsBooked: 1,
         status: 'confirmed',
       });
+      await db.collection('bookings').doc('bkg-boarded').set({
+        bookingId: 'bkg-boarded',
+        rideId: 'ride-1',
+        driverId: 'driver-1',
+        passengerId: 'pax-1',
+        totalPrice: 450,
+        seatsBooked: 1,
+        status: 'in_progress',
+      });
+      await db.collection('bookings').doc('bkg-done').set({
+        bookingId: 'bkg-done',
+        rideId: 'ride-1',
+        driverId: 'driver-1',
+        passengerId: 'pax-1',
+        totalPrice: 450,
+        seatsBooked: 1,
+        status: 'completed',
+      });
       await db
         .collection('bookings')
-        .doc('bkg-1')
+        .doc('bkg-confirmed')
         .collection('private')
         .doc('boarding')
         .set({
           passengerId: 'pax-1',
-          otpHash: 'deadbeef',
+          otpHmac: 'deadbeef',
           otpAttempts: 0,
         });
       await db.collection('sos_alerts').doc('sos-1').set({
@@ -89,14 +106,34 @@ describe('CommuteShare Firestore Security Rules', function () {
     );
   });
 
-  it('isolates bookings/{id}/private secrets from drivers and strangers', async () => {
+  it('prevents driver from bypassing boarding OTP via direct status writes', async () => {
+    const driverDb = testEnv.authenticatedContext('driver-1').firestore();
+
+    // Confirmed booking cannot jump directly to in_progress or completed from client
+    await assertFails(
+      driverDb.collection('bookings').doc('bkg-confirmed').update({ status: 'in_progress' })
+    );
+    await assertFails(
+      driverDb.collection('bookings').doc('bkg-confirmed').update({ status: 'completed' })
+    );
+
+    // Driver can cancel confirmed booking or complete an already OTP-boarded (in_progress) trip
+    await assertSucceeds(
+      driverDb.collection('bookings').doc('bkg-boarded').update({ status: 'completed' })
+    );
+    await assertSucceeds(
+      driverDb.collection('bookings').doc('bkg-confirmed').update({ status: 'cancelled' })
+    );
+  });
+
+  it('isolates bookings/{id}/private secrets from drivers and blocks client writes', async () => {
     const paxDb = testEnv.authenticatedContext('pax-1').firestore();
     const driverDb = testEnv.authenticatedContext('driver-1').firestore();
 
     await assertSucceeds(
       paxDb
         .collection('bookings')
-        .doc('bkg-1')
+        .doc('bkg-confirmed')
         .collection('private')
         .doc('boarding')
         .get()
@@ -105,10 +142,19 @@ describe('CommuteShare Firestore Security Rules', function () {
     await assertFails(
       driverDb
         .collection('bookings')
-        .doc('bkg-1')
+        .doc('bkg-confirmed')
         .collection('private')
         .doc('boarding')
         .get()
+    );
+
+    await assertFails(
+      paxDb
+        .collection('bookings')
+        .doc('bkg-confirmed')
+        .collection('private')
+        .doc('boarding')
+        .set({ otpAttempts: 0 })
     );
   });
 
@@ -124,17 +170,20 @@ describe('CommuteShare Firestore Security Rules', function () {
     await assertFails(strangerDb.collection('chats').doc('msg-1').get());
   });
 
-  it('restricts passenger booking updates to confirmed->cancelled only', async () => {
+  it('restricts passenger booking updates solely to rating completed trips', async () => {
     const paxDb = testEnv.authenticatedContext('pax-1').firestore();
 
     await assertFails(
-      paxDb.collection('bookings').doc('bkg-1').update({ totalPrice: 0 })
+      paxDb.collection('bookings').doc('bkg-confirmed').update({ totalPrice: 0 })
     );
     await assertFails(
-      paxDb.collection('bookings').doc('bkg-1').update({ status: 'in_progress' })
+      paxDb.collection('bookings').doc('bkg-confirmed').update({ status: 'in_progress' })
+    );
+    await assertFails(
+      paxDb.collection('bookings').doc('bkg-done').update({ rating: 6 })
     );
     await assertSucceeds(
-      paxDb.collection('bookings').doc('bkg-1').update({ status: 'cancelled' })
+      paxDb.collection('bookings').doc('bkg-done').update({ rating: 5 })
     );
   });
 });
