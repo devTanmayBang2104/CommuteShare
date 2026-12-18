@@ -4,7 +4,7 @@ import '../services/highway_restaurant_service.dart';
 import '../theme/app_theme.dart';
 
 /// Interactive Customer Highway Restaurant & Pitstop Explorer
-/// Displays 600+ real, verified highway eateries, dhabas, and cafes across Maharashtra
+/// Displays 2,500+ real, verified highway eateries, dhabas, and cafes across Maharashtra
 /// with instant filtering, search, and stop suggestion.
 class RouteRestaurantExplorerWidget extends StatefulWidget {
   final String? initialCorridor;
@@ -604,7 +604,7 @@ class _RouteRestaurantExplorerWidgetState
   }
 }
 
-/// Helper modal opener for customer to browse all 600+ real Maharashtra restaurants
+/// Helper modal opener for customer to browse all 2,500+ real Maharashtra restaurants
 void showHighwayRestaurantModal(
   BuildContext context, {
   String? initialCorridor,

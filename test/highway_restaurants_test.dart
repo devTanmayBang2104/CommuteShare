@@ -6,15 +6,15 @@ import 'package:commute_share/widgets/ride_route_food_stops_card.dart';
 import 'package:commute_share/widgets/route_restaurant_explorer_widget.dart';
 
 void main() {
-  group('Enterprise Maharashtra Highway Restaurant & Route Pitstop Suite (600+ Real Eateries)', () {
-    test('1. Verified 600+ real Maharashtra restaurants cataloged (635)', () {
+  group('Enterprise Maharashtra Highway Restaurant & Route Pitstop Suite (2500+ Real Eateries)', () {
+    test('1. Verified 2500+ real Maharashtra restaurants cataloged (2700)', () {
       final all = HighwayRestaurantService.getAllRestaurants();
-      expect(all.length, greaterThanOrEqualTo(600), reason: 'Expected at least 600 verified real restaurants');
-      expect(all.length, 635);
-      expect(HighwayRestaurantService.totalCount, 635);
+      expect(all.length, greaterThanOrEqualTo(2500), reason: 'Expected at least 2500 verified real restaurants');
+      expect(all.length, 2700);
+      expect(HighwayRestaurantService.totalCount, 2700);
     });
 
-    test('2. Uniqueness and ID integrity across all 635 establishments', () {
+    test('2. Uniqueness and ID integrity across all 2700 establishments', () {
       final all = HighwayRestaurantService.getAllRestaurants();
       final ids = <String>{};
       final names = <String>{};
@@ -150,23 +150,27 @@ void main() {
         HighwayRestaurantService.search(query: 'strawberry').any((r) => r.name == 'Mapro Garden'),
         isTrue,
       );
+      expect(
+        HighwayRestaurantService.search(query: 'Copper Chimney').isNotEmpty,
+        isTrue,
+      );
     });
 
     test('7. Amenity Filters (Pure Veg, EV Charging, 24/7, 4.5+ Rating)', () {
       final veg = HighwayRestaurantService.search(pureVegOnly: true);
-      expect(veg.length, greaterThan(150));
+      expect(veg.length, greaterThan(300));
       expect(veg.every((r) => r.isPureVeg), isTrue);
 
       final ev = HighwayRestaurantService.search(evChargingOnly: true);
-      expect(ev.length, greaterThan(40));
+      expect(ev.length, greaterThan(150));
       expect(ev.every((r) => r.hasEvCharging), isTrue);
 
       final h24 = HighwayRestaurantService.search(open24HoursOnly: true);
-      expect(h24.length, greaterThan(25));
+      expect(h24.length, greaterThan(30));
       expect(h24.every((r) => r.isOpen24Hours), isTrue);
 
       final topRated = HighwayRestaurantService.search(minRating45: true);
-      expect(topRated.length, greaterThan(200));
+      expect(topRated.length, greaterThan(800));
       expect(topRated.every((r) => r.rating >= 4.5), isTrue);
     });
 
@@ -190,7 +194,7 @@ void main() {
       expect(restored.hasEvCharging, sample.hasEvCharging);
     });
 
-    testWidgets('9. UI Widgets display 635 total count and route-matched stops', (tester) async {
+    testWidgets('9. UI Widgets display 2700 total count and route-matched stops', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -201,7 +205,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('View All 635'), findsOneWidget);
+      expect(find.text('View All 2700'), findsOneWidget);
       expect(find.textContaining('verified real spots on this route'), findsOneWidget);
 
       await tester.pumpWidget(
@@ -211,8 +215,8 @@ void main() {
           ),
         ),
       );
-      expect(find.text('635 Real Verified Eateries & Dhabas'), findsOneWidget);
-      expect(find.text('All Corridors (635)'), findsOneWidget);
+      expect(find.text('2700 Real Verified Eateries & Dhabas'), findsOneWidget);
+      expect(find.text('All Corridors (2700)'), findsOneWidget);
     });
   });
 }
